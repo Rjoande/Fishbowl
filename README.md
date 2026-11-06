@@ -1,4 +1,4 @@
-# Fishbowl — Real reflective windows for Kerbal Space Program
+# Fishbowl — Realistic reflective windows for Kerbal Space Program
 
 > **Work in progress — not ready to install.** There is no release yet. The
 > current build is an internal test that paints the windows of crewed parts
