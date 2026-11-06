@@ -24,3 +24,6 @@ unity/UserSettings/
 # OS/editor cruft
 .DS_Store
 Thumbs.db
+
+# Unity bundle build scratch (the bundle itself is copied into GameData)
+unity/Build/
