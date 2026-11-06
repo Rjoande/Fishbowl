@@ -1,0 +1,26 @@
+# Build artifacts (a Directory.Build.props should redirect obj/bin outside
+# this folder, onto C:, for exFAT reasons — these entries are just a safety
+# net in case that ever changes, or for anyone building without that props file).
+src/obj/
+src/bin/
+src/.vs/
+
+# Internal development material — design decisions, test protocols, the
+# Claude Code project hub — not part of the shipped mod, kept local only.
+notes/
+screenshots/
+CLAUDE.md
+
+# Release packages
+*.zip
+
+# Unity project for the glass shader asset bundle (only the built bundle ships)
+unity/Library/
+unity/Temp/
+unity/Logs/
+unity/obj/
+unity/UserSettings/
+
+# OS/editor cruft
+.DS_Store
+Thumbs.db
