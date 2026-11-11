@@ -8,11 +8,14 @@ namespace Fishbowl
     // The mask is the cabin-light emissive texture of the material underneath.
     public class ModuleFishbowl : PartModule
     {
-        private const string OverlayShaderName = "Fishbowl/MaskDebug";
         private const string ShaderPrefix = "Fishbowl/";
         private const string CabinLightProperty = "_EmissiveColor";
 
         private static readonly int EmissiveId = Shader.PropertyToID("_Emissive");
+        private static readonly int MaskLowId = Shader.PropertyToID("_MaskLow");
+        private static readonly int MaskHighId = Shader.PropertyToID("_MaskHigh");
+        private static readonly int TintId = Shader.PropertyToID("_Tint");
+        private static readonly int ShadowDebugId = Shader.PropertyToID("_ShadowDebug");
 
         // Each part type is described in the log once, not once per instance
         private static readonly HashSet<string> reportedParts = new HashSet<string>();
@@ -25,7 +28,8 @@ namespace Fishbowl
             if (!HighLogic.LoadedSceneIsFlight && !HighLogic.LoadedSceneIsEditor)
                 return;
 
-            Shader shader = ShaderLibrary.Get(OverlayShaderName);
+            GlassConfig.EnsureLoaded();
+            Shader shader = ShaderLibrary.Get(GlassConfig.OverlayShaderName);
             if (shader == null)
                 return;
 
@@ -43,6 +47,9 @@ namespace Fishbowl
                 notes.Add(AddOverlay(renderer, shader));
             }
 
+            if (overlays.Count > 0)
+                GlassConfig.Changed += OnConfigChanged;
+
             if (report)
             {
                 string name = part.partInfo?.name ?? part.name;
@@ -55,6 +62,8 @@ namespace Fishbowl
 
         private void OnDestroy()
         {
+            GlassConfig.Changed -= OnConfigChanged;
+
             // The renderer may hold a copy of our material if another module instanced
             // renderer.materials after us: destroy whatever overlay it carries now
             foreach (Renderer renderer in overlaidRenderers)
@@ -70,6 +79,29 @@ namespace Fishbowl
                     Destroy(material);
             overlays.Clear();
             overlaidRenderers.Clear();
+        }
+
+        // Hot reload of Fishbowl.cfg: new values, and the debug shader swapped in or out
+        private void OnConfigChanged()
+        {
+            Shader shader = ShaderLibrary.Get(GlassConfig.OverlayShaderName);
+            foreach (Material overlay in overlays)
+            {
+                if (overlay == null)
+                    continue;
+                if (shader != null && overlay.shader != shader)
+                    overlay.shader = shader;
+                ApplyConfig(overlay);
+            }
+        }
+
+        private static void ApplyConfig(Material overlay)
+        {
+            overlay.SetFloat(MaskLowId, GlassConfig.MaskLow);
+            overlay.SetFloat(MaskHighId, GlassConfig.MaskHigh);
+            overlay.SetColor(TintId, GlassConfig.Tint(null).Color);
+            overlay.SetFloat(ShadowDebugId, GlassConfig.ShadowDebug ? 1f : 0f);
+            GlassConfig.Profile(null).Apply(overlay);
         }
 
         // Mirrors ModuleColorChanger.Start: every model renderer, then its
@@ -158,6 +190,7 @@ namespace Fishbowl
             overlay.SetTexture(EmissiveId, mask);
             overlay.SetTextureScale(EmissiveId, source.GetTextureScale(EmissiveId));
             overlay.SetTextureOffset(EmissiveId, source.GetTextureOffset(EmissiveId));
+            ApplyConfig(overlay);
 
             materials.Add(overlay);
             renderer.sharedMaterials = materials.ToArray();
