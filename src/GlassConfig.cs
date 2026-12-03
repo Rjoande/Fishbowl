@@ -31,6 +31,8 @@ namespace Fishbowl
         private static readonly int CabinLightColorId = Shader.PropertyToID("_CabinLightColor");
         private static readonly int CabinLightIntensityId = Shader.PropertyToID("_CabinLightIntensity");
         private static readonly int CabinLightTintId = Shader.PropertyToID("_CabinLightTint");
+        private static readonly int TransmissionId = Shader.PropertyToID("_Transmission");
+        private static readonly int TransmissionTintId = Shader.PropertyToID("_TransmissionTint");
 
         public string Name;
         public Color BodyColor = new Color(0.02f, 0.022f, 0.026f);
@@ -43,6 +45,8 @@ namespace Fishbowl
         public Color CabinLightColor = new Color(1f, 0.85f, 0.65f);
         public float CabinLightIntensity = 1f;
         public float CabinLightTint = 0.5f;
+        public float Transmission = 0.7f;
+        public float TransmissionTint = 0.5f;
 
         public static GlassProfile Parse(ConfigNode node)
         {
@@ -57,6 +61,8 @@ namespace Fishbowl
             GlassConfig.ReadColor(node, "cabinLightColor", ref profile.CabinLightColor);
             node.TryGetValue("cabinLightIntensity", ref profile.CabinLightIntensity);
             node.TryGetValue("cabinLightTint", ref profile.CabinLightTint);
+            node.TryGetValue("transmission", ref profile.Transmission);
+            node.TryGetValue("transmissionTint", ref profile.TransmissionTint);
             return profile;
         }
 
@@ -72,6 +78,8 @@ namespace Fishbowl
             material.SetColor(CabinLightColorId, CabinLightColor);
             material.SetFloat(CabinLightIntensityId, CabinLightIntensity);
             material.SetFloat(CabinLightTintId, CabinLightTint);
+            material.SetFloat(TransmissionId, Transmission);
+            material.SetFloat(TransmissionTintId, TransmissionTint);
         }
     }
 
@@ -99,6 +107,27 @@ namespace Fishbowl
         public static Color EnvGround = new Color(0.18f, 0.18f, 0.14f);
         public static Color EnvSpace = Color.black;
         public static Color EnvPlanet = new Color(0.35f, 0.5f, 0.7f);
+        // Flight only: the body under whatever is composited on the window, filter and reflection over it
+        public static bool Split = true;
+        // How bright an interior shown behind the glass is, 1 = as it was drawn
+        public static float InteriorExposure = 1f;
+        // Flight, next to Real Windows: the outer face of the glass also covers what its
+        // window map opens, so no ring of bare interior is left around our own mask
+        public static bool RealWindowsMask = true;
+        // Softening of that map's outline in pixels, as its composite does; 0 = one sample
+        public static float RealWindowsMaskFeather = 1f;
+        // How far its hull may lie from ours and still be the same surface: metres, plus 1 % of the distance
+        public static float RealWindowsMaskTolerance = 0.05f;
+        // Once per game: bring Real Windows' own mask settings closer to our mask
+        public static bool RealWindowsMaskSettings = true;
+        public static float RealWindowsLightThreshold = 0.725f;
+        public static float RealWindowsGrowLimit;
+        public static KeyCode RealWindowsMaskKey = KeyCode.None;
+        public static KeyCode LayersKey = KeyCode.None;
+        public static KeyCode RealWindowsGlassKey = KeyCode.None;
+        public static KeyCode InteriorLightKey = KeyCode.None;
+        public static KeyCode TintKey = KeyCode.None;
+        public static KeyCode ExposureKey = KeyCode.None;
 
         // Raised after every reload so live overlays can refresh their materials
         public static event Action Changed;
@@ -107,6 +136,16 @@ namespace Fishbowl
             Path.Combine(KSPUtil.ApplicationRootPath, "GameData", "Fishbowl", "Fishbowl.cfg");
 
         public static string OverlayShaderName => MaskDebug ? "Fishbowl/MaskDebug" : "Fishbowl/Glass";
+        public const string OverShaderName = "Fishbowl/GlassOver";
+
+        // The later pass runs in flight only, and never over the mask debug colours
+        public static bool SplitActive => Split && !MaskDebug && HighLogic.LoadedSceneIsFlight;
+
+        // For changes made in game rather than in the file
+        public static void RaiseChanged()
+        {
+            Changed?.Invoke();
+        }
 
         // First load: the ModuleManager-patched nodes held by the game database
         public static void EnsureLoaded()
@@ -144,6 +183,15 @@ namespace Fishbowl
             return new GlassProfile { Name = "built-in" };
         }
 
+        // The default tint moves on to the next preset, in the order of the file
+        public static string NextTint()
+        {
+            var names = new List<string>(tints.Keys);
+            if (names.Count > 0)
+                DefaultTint = names[(names.IndexOf(DefaultTint) + 1) % names.Count];
+            return DefaultTint;
+        }
+
         public static GlassTint Tint(string name)
         {
             if (!string.IsNullOrEmpty(name) && tints.TryGetValue(name, out GlassTint tint))
@@ -173,6 +221,22 @@ namespace Fishbowl
                 ReadColor(node, "envGround", ref EnvGround);
                 ReadColor(node, "envSpace", ref EnvSpace);
                 ReadColor(node, "envPlanet", ref EnvPlanet);
+                string layers = null;
+                if (node.TryGetValue("layers", ref layers))
+                    Split = !layers.Trim().Equals("single", StringComparison.OrdinalIgnoreCase);
+                node.TryGetValue("interiorExposure", ref InteriorExposure);
+                node.TryGetValue("realWindowsMask", ref RealWindowsMask);
+                node.TryGetValue("realWindowsMaskFeather", ref RealWindowsMaskFeather);
+                node.TryGetValue("realWindowsMaskTolerance", ref RealWindowsMaskTolerance);
+                node.TryGetValue("realWindowsMaskSettings", ref RealWindowsMaskSettings);
+                node.TryGetValue("realWindowsLightThreshold", ref RealWindowsLightThreshold);
+                node.TryGetValue("realWindowsGrowLimit", ref RealWindowsGrowLimit);
+                ReadKey(node, "realWindowsMaskKey", ref RealWindowsMaskKey);
+                ReadKey(node, "layersKey", ref LayersKey);
+                ReadKey(node, "realWindowsGlassKey", ref RealWindowsGlassKey);
+                ReadKey(node, "interiorLightKey", ref InteriorLightKey);
+                ReadKey(node, "tintKey", ref TintKey);
+                ReadKey(node, "exposureKey", ref ExposureKey);
             }
 
             tints.Clear();
@@ -215,12 +279,30 @@ namespace Fishbowl
             color = ConfigNode.ParseColor(text);
         }
 
+        private static void ReadKey(ConfigNode node, string key, ref KeyCode code)
+        {
+            string text = node.GetValue(key);
+            if (string.IsNullOrEmpty(text))
+                return;
+            try
+            {
+                code = (KeyCode)Enum.Parse(typeof(KeyCode), text.Trim(), true);
+            }
+            catch (ArgumentException)
+            {
+                Log.Warning("'" + key + " = " + text + "' is not a Unity KeyCode, ignored");
+            }
+        }
+
         private static string Describe()
         {
             return "profile '" + DefaultProfile + "', tint '" + DefaultTint + "', "
                 + profiles.Count + " profile(s), " + tints.Count + " tint(s), hot reload "
                 + (HotReload ? "on" : "off") + (MaskDebug ? ", mask debug" : "") + (ShadowDebug ? ", shadow debug" : "")
-                + ", editor environment " + (EditorSynthetic ? "synthetic" : "unity");
+                + ", editor environment " + (EditorSynthetic ? "synthetic" : "unity")
+                + ", layers " + (Split ? "split" : "single") + ", interior exposure " + InteriorExposure
+                + ", Real Windows map " + (RealWindowsMask ? "on (feather " + RealWindowsMaskFeather + " px, tolerance "
+                    + RealWindowsMaskTolerance + " m)" : "off");
         }
     }
 
@@ -239,6 +321,12 @@ namespace Fishbowl
         private static readonly int SkyColorId = Shader.PropertyToID("_FishbowlSkyColor");
         private static readonly int HorizonColorId = Shader.PropertyToID("_FishbowlHorizonColor");
         private static readonly int GroundColorId = Shader.PropertyToID("_FishbowlGroundColor");
+        private static readonly int InteriorExposureId = Shader.PropertyToID("_FishbowlInteriorExposure");
+        private static readonly int ProbeId = Shader.PropertyToID("_FishbowlProbe");
+        private static readonly int ProbeHdrId = Shader.PropertyToID("_FishbowlProbe_HDR");
+
+        // What the glass reflects, for the log: null until the first flight frame
+        public static string EnvironmentSource { get; private set; }
 
         private DateTime lastWrite;
         private float nextPoll;
@@ -286,8 +374,28 @@ namespace Fishbowl
 
             if (HighLogic.LoadedSceneIsFlight)
             {
-                // The stock reflection probe only exists when its refresh setting is on
-                synthetic = GameSettings.REFLECTION_PROBE_REFRESH_MODE == 0;
+                // The stock reflection probe only exists when its refresh setting is on. Its cube
+                // map also goes out as a global: Fishbowl/GlassOver is drawn from a command
+                // buffer, where Unity binds no probe
+                Texture cube = null;
+                if (GameSettings.REFLECTION_PROBE_REFRESH_MODE != 0)
+                {
+                    FlightReflectionProbe flightProbe = FlightCamera.fetch != null ? FlightCamera.fetch.reflectionProbe : null;
+                    ReflectionProbe probe = flightProbe != null ? flightProbe.probeComponent : null;
+                    if (probe != null && probe.texture != null && probe.texture.dimension == UnityEngine.Rendering.TextureDimension.Cube)
+                    {
+                        cube = probe.texture;
+                        Shader.SetGlobalTexture(ProbeId, cube);
+                        Shader.SetGlobalVector(ProbeHdrId, probe.textureHDRDecodeValues);
+                    }
+                }
+                synthetic = cube == null;
+                string source = synthetic ? "sky/ground gradient" : "reflection probe (" + cube.width + " px)";
+                if (source != EnvironmentSource)
+                {
+                    EnvironmentSource = source;
+                    Log.Info("Glass reflects the " + source);
+                }
                 Vessel vessel = FlightGlobals.ActiveVessel;
                 if (vessel != null && vessel.mainBody != null)
                 {
@@ -306,6 +414,7 @@ namespace Fishbowl
             }
 
             Shader.SetGlobalFloat(EnvSyntheticId, synthetic ? 1f : 0f);
+            Shader.SetGlobalFloat(InteriorExposureId, Mathf.Max(GlassConfig.InteriorExposure, 0f));
             Shader.SetGlobalVector(UpId, up);
             Shader.SetGlobalFloat(HorizonDipId, horizonDip);
             Shader.SetGlobalColor(SkyColorId, Color.Lerp(GlassConfig.EnvSpace, GlassConfig.EnvSky, atmosphere));

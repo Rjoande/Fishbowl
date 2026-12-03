@@ -20,7 +20,8 @@ Shader "Fishbowl/MaskDebug"
 
     SubShader
     {
-        Tags { "Queue" = "Transparent" "RenderType" = "Transparent" "IgnoreProjector" = "True" "ForceNoShadowCasting" = "True" }
+        // Below 2450, like Fishbowl/Glass: Real Windows reads a later queue as transparent
+        Tags { "Queue" = "Geometry+2" "RenderType" = "Transparent" "IgnoreProjector" = "True" "ForceNoShadowCasting" = "True" }
 
         Pass
         {

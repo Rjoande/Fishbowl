@@ -16,12 +16,15 @@ namespace Fishbowl
         private static readonly int MaskHighId = Shader.PropertyToID("_MaskHigh");
         private static readonly int TintId = Shader.PropertyToID("_Tint");
         private static readonly int ShadowDebugId = Shader.PropertyToID("_ShadowDebug");
+        private static readonly int SplitId = Shader.PropertyToID("_Split");
 
         // Each part type is described in the log once, not once per instance
         private static readonly HashSet<string> reportedParts = new HashSet<string>();
 
         private readonly List<Material> overlays = new List<Material>();
         private readonly List<Renderer> overlaidRenderers = new List<Renderer>();
+        // Flight only: the outer face of the glass, drawn by GlassOverPass
+        private readonly List<OverEntry> overEntries = new List<OverEntry>();
 
         public override void OnStart(StartState state)
         {
@@ -36,6 +39,10 @@ namespace Fishbowl
             bool report = reportedParts.Add(part.partInfo?.name ?? part.name);
             var notes = new List<string>();
 
+            Shader overShader = HighLogic.LoadedSceneIsFlight ? ShaderLibrary.Get(GlassConfig.OverShaderName) : null;
+            if (HighLogic.LoadedSceneIsFlight && overShader == null)
+                notes.Add("shader '" + GlassConfig.OverShaderName + "' missing: single layer only");
+
             HashSet<Renderer> lightRenderers = FindModuleLightRenderers();
             foreach (Renderer renderer in FindCabinLightRenderers())
             {
@@ -44,7 +51,7 @@ namespace Fishbowl
                     notes.Add("'" + renderer.name + "' skipped: also a ModuleLight renderer");
                     continue;
                 }
-                notes.Add(AddOverlay(renderer, shader));
+                notes.Add(AddOverlay(renderer, shader, overShader));
             }
 
             if (overlays.Count > 0)
@@ -63,6 +70,14 @@ namespace Fishbowl
         private void OnDestroy()
         {
             GlassConfig.Changed -= OnConfigChanged;
+
+            foreach (OverEntry entry in overEntries)
+            {
+                GlassOverPass.Unregister(entry);
+                if (entry.Material != null)
+                    Destroy(entry.Material);
+            }
+            overEntries.Clear();
 
             // The renderer may hold a copy of our material if another module instanced
             // renderer.materials after us: destroy whatever overlay it carries now
@@ -91,16 +106,22 @@ namespace Fishbowl
                     continue;
                 if (shader != null && overlay.shader != shader)
                     overlay.shader = shader;
-                ApplyConfig(overlay);
+                ApplyConfig(overlay, overEntries.Count > 0);
             }
+            foreach (OverEntry entry in overEntries)
+                if (entry.Material != null)
+                    ApplyConfig(entry.Material, false);
         }
 
-        private static void ApplyConfig(Material overlay)
+        // hasOver: this part's glass has its outer face drawn by GlassOverPass, so the
+        // overlay keeps to the body whenever that pass is running
+        private static void ApplyConfig(Material overlay, bool hasOver)
         {
             overlay.SetFloat(MaskLowId, GlassConfig.MaskLow);
             overlay.SetFloat(MaskHighId, GlassConfig.MaskHigh);
             overlay.SetColor(TintId, GlassConfig.Tint(null).Color);
             overlay.SetFloat(ShadowDebugId, GlassConfig.ShadowDebug ? 1f : 0f);
+            overlay.SetFloat(SplitId, hasOver && GlassConfig.SplitActive ? 1f : 0f);
             GlassConfig.Profile(null).Apply(overlay);
         }
 
@@ -155,7 +176,7 @@ namespace Fishbowl
         }
 
         // Returns a one-line description of what was done, for the log
-        private string AddOverlay(Renderer renderer, Shader shader)
+        private string AddOverlay(Renderer renderer, Shader shader, Shader overShader)
         {
             // A part copied in the editor carries the original's overlay: drop it, ours is made fresh
             List<Material> materials = renderer.sharedMaterials.Where(m => !IsOverlay(m)).ToList();
@@ -190,7 +211,20 @@ namespace Fishbowl
             overlay.SetTexture(EmissiveId, mask);
             overlay.SetTextureScale(EmissiveId, source.GetTextureScale(EmissiveId));
             overlay.SetTextureOffset(EmissiveId, source.GetTextureOffset(EmissiveId));
-            ApplyConfig(overlay);
+            ApplyConfig(overlay, overShader != null);
+
+            if (overShader != null)
+            {
+                var over = new Material(overShader) { name = "Fishbowl glass (" + source.name + ")" };
+                over.SetTexture(EmissiveId, mask);
+                over.SetTextureScale(EmissiveId, source.GetTextureScale(EmissiveId));
+                over.SetTextureOffset(EmissiveId, source.GetTextureOffset(EmissiveId));
+                ApplyConfig(over, false);
+                // The extra material is drawn over the last submesh: the same one goes to the pass
+                var entry = new OverEntry { Part = part, Renderer = renderer, SubMesh = target, Material = over };
+                overEntries.Add(entry);
+                GlassOverPass.Register(entry);
+            }
 
             materials.Add(overlay);
             renderer.sharedMaterials = materials.ToArray();

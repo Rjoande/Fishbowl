@@ -2,6 +2,14 @@
 // part's own renderer; the part's cabin-light emissive texture is the window mask.
 // Material values come from Fishbowl.cfg through the plugin; the environment
 // settings are shader globals set once per frame by the plugin.
+//
+// With _Split = 1 this pass draws only the body of the pane: Fishbowl/GlassOver
+// then filters whatever ended up on the window (this body, or an interior another
+// mod composited over it) and adds the reflection and the sun.
+//
+// Keep the queue below 2450 and the shader name free of "Transparent": Real
+// Windows stops treating a hull renderer as solid when one of its materials
+// looks transparent by either test.
 Shader "Fishbowl/Glass"
 {
     Properties
@@ -25,6 +33,12 @@ Shader "Fishbowl/Glass"
         _CabinLightColor ("Cabin light colour", Color) = (1, 0.85, 0.65, 1)
         _CabinLightIntensity ("Cabin light intensity", Range(0, 4)) = 1
         _CabinLightTint ("Tint share of the cabin light", Range(0, 1)) = 0.5
+        // What Fishbowl/GlassOver lets through; used here only to undo it on the body
+        _Transmission ("Transmission", Range(0, 1)) = 0.7
+        _TransmissionTint ("Tint share of what shows through", Range(0, 1)) = 0.5
+
+        // 1 = body only, Fishbowl/GlassOver draws the rest
+        _Split ("Body only", Float) = 0
 
         // 1 = show the sun's shadow on the glass in greys instead of the glass
         _ShadowDebug ("Shadow debug view", Float) = 0
@@ -79,6 +93,9 @@ Shader "Fishbowl/Glass"
             float4 _CabinLightColor;
             float _CabinLightIntensity;
             float _CabinLightTint;
+            float _Transmission;
+            float _TransmissionTint;
+            float _Split;
             float _ShadowDebug;
             float4 _EmissiveColor;
             float _Opacity;
@@ -93,6 +110,8 @@ Shader "Fishbowl/Glass"
             float4 _FishbowlSkyColor;
             float4 _FishbowlHorizonColor;
             float4 _FishbowlGroundColor;
+            // How bright an interior behind the glass is shown (Fishbowl/GlassOver)
+            float _FishbowlInteriorExposure;
 
             struct appdata
             {
@@ -197,6 +216,13 @@ Shader "Fishbowl/Glass"
                 float3 rim = _RimColor.rgb * pow(1 - nv, _RimFalloff) * _RimColor.a;
 
                 float3 color = body * (1 - fresnel) + reflection * fresnel + sun + rim;
+
+                // Body only: divided by what the later pass multiplies the window by
+                // (its 1 - fresnel comes back there), so the two passes add up to the line above
+                float3 through = lerp(float3(1, 1, 1), hue, _TransmissionTint) * _Transmission * _FishbowlInteriorExposure;
+                float3 bodyOnly = body / max(through, 0.02) + rim;
+                color = lerp(color, bodyOnly, _Split);
+
                 color = lerp(color, sunShadow.xxx, _ShadowDebug);
                 return fixed4(color, alpha);
             }
