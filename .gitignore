@@ -27,3 +27,6 @@ Thumbs.db
 
 # Unity bundle build scratch (the bundle itself is copied into GameData)
 unity/Build/
+
+# release zip config for 000_MASTER/tools/make_release.py (local)
+release.json
