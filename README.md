@@ -64,6 +64,38 @@ lit cabin behind it.
   *Fishbowl → Build Windows bundle*. The bundle is copied into
   `GameData/Fishbowl/Shaders/`.
 
+## Sending logs and screenshots
+
+If a bug is hard to describe, files help more than words. Zip them and upload
+the archive here — no account needed:
+
+**https://www.dropbox.com/request/3yix5g4b6kxagxwebn10**
+
+Name the zip `Fishbowl_<issue number or forum nick>.zip` (for example
+`Fishbowl_issue12.zip`) and mention it in your issue or forum post.
+
+Useful files, in order of importance:
+
+- `KSP.log`, in the KSP folder;
+- screenshots of the windows that look wrong (F1, saved in `Screenshots/`),
+  ideally one with the cabin lights off and one with them on;
+- `Player.log`, which records how the graphics card took the glass shader:
+  - Windows: `%USERPROFILE%\AppData\LocalLow\Squad\Kerbal Space Program\Player.log`
+  - Linux: `~/.config/unity3d/Squad/Kerbal Space Program/Player.log`
+  - macOS: `~/Library/Logs/Unity/Player.log`
+- `GameData/ModuleManager.ConfigCache`, when a part gets no glass or the
+  wrong glass profile;
+- `GameData/Fishbowl/Fishbowl.cfg`, if you changed any setting in it;
+- the `.craft` file of a vessel that shows the problem.
+
+Please reproduce the problem in a fresh game session first, then quit KSP
+before zipping, so the logs are complete.
+
+**Privacy.** Logs contain the paths of your KSP install, which on Windows
+usually include your user name. Edit them out if you prefer; it does not
+affect the diagnosis. Dropbox asks for a name and an email before uploading:
+a nickname is fine. Files are deleted once the issue is closed.
+
 ## License
 
 [MIT](LICENSE).
