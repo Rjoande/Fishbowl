@@ -6,7 +6,7 @@ namespace Fishbowl
 {
     /// <summary>
     /// The light control of a part, the one in its menu and action groups: the stock
-    /// light module, or else an animation named after lights.
+    /// light module, or else an animation named after lights or switched with them.
     /// </summary>
     internal sealed class PartSwitch
     {
@@ -32,7 +32,8 @@ namespace Fishbowl
             foreach (PartModule module in part.Modules)
             {
                 if (module is ModuleAnimateGeneric animation && !string.IsNullOrEmpty(animation.animationName)
-                    && animation.animationName.IndexOf("light", StringComparison.OrdinalIgnoreCase) >= 0)
+                    && (animation.defaultActionGroup == KSPActionGroup.Light
+                        || animation.animationName.IndexOf("light", StringComparison.OrdinalIgnoreCase) >= 0))
                 {
                     animations.Add(animation);
                 }

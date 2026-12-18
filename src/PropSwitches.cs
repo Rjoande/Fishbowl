@@ -330,7 +330,7 @@ namespace Fishbowl
 
         private static Dictionary<string, ConfigNode> propConfigs;
 
-        private static ConfigNode PropConfig(string name)
+        internal static ConfigNode PropConfig(string name)
         {
             if (propConfigs == null)
             {
@@ -345,6 +345,71 @@ namespace Fishbowl
                 }
             }
             return name != null && propConfigs.TryGetValue(name, out ConfigNode found) ? found : null;
+        }
+    }
+
+    /// <summary>
+    /// Which light control switches which light of an interior, told from the props
+    /// alone: it is known before RPM and MAS have started them.
+    /// </summary>
+    internal static class LampOwners
+    {
+        internal const string Every = "*";
+
+        private const BindingFlags Any = BindingFlags.Instance | BindingFlags.Public | BindingFlags.NonPublic;
+
+        /// <summary>Light name to control; under <see cref="Every"/> one that takes them all.</summary>
+        internal static Dictionary<string, string> Of(InternalModel model)
+        {
+            Dictionary<string, string> owners = new Dictionary<string, string>();
+            foreach (InternalModule module in model.GetComponentsInChildren<InternalModule>(true))
+            {
+                Type type = module.GetType();
+                if (type.Name != "JSIActionGroupSwitch" || Field(module, type, "actionName") != "intlight")
+                {
+                    continue;
+                }
+                string names = Field(module, type, "internalLightName");
+                string variable = Field(module, type, "perPodPersistenceName");
+                foreach (string name in names.Split(new[] { '|' }, StringSplitOptions.RemoveEmptyEntries))
+                {
+                    owners[name] = "rpm:" + (variable.Length > 0 ? variable : names);
+                }
+            }
+
+            HashSet<string> seen = new HashSet<string>();
+            foreach (InternalProp prop in model.props)
+            {
+                ConfigNode config = prop == null || !seen.Add(prop.propName) ? null : MasSwitch.PropConfig(prop.propName);
+                if (config == null)
+                {
+                    continue;
+                }
+                foreach (ConfigNode module in config.GetNodes("MODULE"))
+                {
+                    foreach (ConfigNode node in module.GetNodes("INT_LIGHT"))
+                    {
+                        string names = node.GetValue("lightName");
+                        string owner = "mas:" + (node.GetValue("variable") ?? "");
+                        if (string.IsNullOrEmpty(names))
+                        {
+                            owners[Every] = owner;
+                            continue;
+                        }
+                        foreach (string name in names.Split(','))
+                        {
+                            owners[name.Trim()] = owner;
+                        }
+                    }
+                }
+            }
+            return owners;
+        }
+
+        private static string Field(InternalModule module, Type type, string name)
+        {
+            FieldInfo field = type.GetField(name, Any);
+            return field == null ? "" : field.GetValue(module) as string ?? "";
         }
     }
 }

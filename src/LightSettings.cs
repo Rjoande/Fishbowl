@@ -49,6 +49,9 @@ namespace Fishbowl
         // drawn; 0 is no glow.
         internal float glow = 0.8f;
 
+        // How much of that glow a fully saturated colour keeps; white keeps it all.
+        internal float coloredGlow = 0.5f;
+
         /// <summary>Corrections to the lamps of one part, from FISHBOWL_CABIN_LAMP.</summary>
         internal sealed class LampTuning
         {
@@ -56,14 +59,53 @@ namespace Fishbowl
             internal float range = 1f;
             internal float glow = 1f;
             internal Color? color;
+            internal string cabinClass;
+            // A colour named for this very cabin repaints all its lamps; one that comes
+            // from its class leaves alone those the author gave a colour.
+            internal bool repaint;
+        }
+
+        // A cabin with more lamps than this has those of one kind that stand closer
+        // than mergeDistance, in metres, made into one; 0 never merges.
+        internal int mergeAbove = 10;
+        internal float mergeDistance = 1.5f;
+
+        // Most lamps of one cabin that cast shadows, the nearest to the camera; the
+        // others stay lit without. 0 is no limit.
+        internal int shadowLamps = 12;
+
+        /// <summary>
+        /// A pane that moves with an animation and glows only while it stands in
+        /// front of the cabin, from FISHBOWL_WINDOW_GLOW.
+        /// </summary>
+        internal sealed class GlowGate
+        {
+            internal string renderer;
+            internal string animation;
+            internal float lit;
+            internal float dark = 1f;
+        }
+
+        private static readonly List<GlowGate> NoGates = new List<GlowGate>();
+        private readonly Dictionary<string, List<GlowGate>> gates = new Dictionary<string, List<GlowGate>>();
+
+        internal List<GlowGate> Gates(string part)
+        {
+            return gates.TryGetValue(part, out List<GlowGate> found) ? found : NoGates;
         }
 
         private static readonly LampTuning Untouched = new LampTuning();
-        private readonly Dictionary<string, LampTuning> tunings = new Dictionary<string, LampTuning>();
+        private readonly Dictionary<string, LampTuning> byPart = new Dictionary<string, LampTuning>();
+        private readonly Dictionary<string, LampTuning> byInterior = new Dictionary<string, LampTuning>();
 
-        internal LampTuning Tuning(string part)
+        /// <summary>What is set for a part, else for the interior it has now.</summary>
+        internal LampTuning Tuning(string part, string interior)
         {
-            return tunings.TryGetValue(part, out LampTuning found) ? found : Untouched;
+            if (byPart.TryGetValue(part, out LampTuning found) || (interior != null && byInterior.TryGetValue(interior, out found)))
+            {
+                return found;
+            }
+            return Untouched;
         }
 
         internal static LightSettings Load()
@@ -92,6 +134,10 @@ namespace Fishbowl
                 Read(node, "fallbackIntensity", ref s.fallbackIntensity);
                 Read(node, "interiorView", ref s.interiorView);
                 Read(node, "glow", ref s.glow);
+                Read(node, "coloredGlow", ref s.coloredGlow);
+                Read(node, "mergeAbove", ref s.mergeAbove);
+                Read(node, "mergeDistance", ref s.mergeDistance);
+                Read(node, "shadowLamps", ref s.shadowLamps);
                 Read(node, "log", ref s.log);
                 if (node.HasValue("fallbackColor"))
                 {
@@ -99,30 +145,79 @@ namespace Fishbowl
                 }
             }
 
+            // One colour for every cabin of a class, from FISHBOWL_CABIN_CLASS.
+            Dictionary<string, Color> classes = new Dictionary<string, Color>();
+            foreach (ConfigNode node in GameDatabase.Instance.GetConfigNodes("FISHBOWL_CABIN_CLASS"))
+            {
+                if (node.HasValue("name") && node.HasValue("color"))
+                {
+                    classes[node.GetValue("name")] = ConfigNode.ParseColor(node.GetValue("color"));
+                }
+            }
+
             foreach (ConfigNode node in GameDatabase.Instance.GetConfigNodes("FISHBOWL_CABIN_LAMP"))
             {
                 string part = node.GetValue("part");
-                if (string.IsNullOrEmpty(part))
+                string interior = node.GetValue("interior");
+                if (string.IsNullOrEmpty(part) && string.IsNullOrEmpty(interior))
                 {
                     continue;
                 }
-                LampTuning tuning = new LampTuning();
+                LampTuning tuning = new LampTuning { cabinClass = node.GetValue("class") };
                 Read(node, "intensity", ref tuning.intensity);
                 Read(node, "range", ref tuning.range);
                 Read(node, "glow", ref tuning.glow);
                 if (node.HasValue("color"))
                 {
                     tuning.color = ConfigNode.ParseColor(node.GetValue("color"));
+                    tuning.repaint = true;
+                }
+                else if (!string.IsNullOrEmpty(tuning.cabinClass))
+                {
+                    if (classes.TryGetValue(tuning.cabinClass, out Color shared))
+                    {
+                        tuning.color = shared;
+                    }
+                    else
+                    {
+                        Debug.LogWarning("[Fishbowl] No FISHBOWL_CABIN_CLASS named " + tuning.cabinClass + ", asked for by " + (part ?? interior));
+                    }
                 }
                 tuning.intensity = Mathf.Max(0f, tuning.intensity);
                 tuning.range = Mathf.Max(0.01f, tuning.range);
-                // KSP turns the underscores of part names into dots.
-                s.tunings[part.Replace('_', '.')] = tuning;
+                if (!string.IsNullOrEmpty(part))
+                {
+                    // KSP turns the underscores of part names into dots.
+                    s.byPart[part.Replace('_', '.')] = tuning;
+                }
+                else
+                {
+                    s.byInterior[interior] = tuning;
+                }
+            }
+
+            foreach (ConfigNode node in GameDatabase.Instance.GetConfigNodes("FISHBOWL_WINDOW_GLOW"))
+            {
+                string part = node.GetValue("part");
+                GlowGate gate = new GlowGate { renderer = node.GetValue("renderer"), animation = node.GetValue("animation") };
+                if (string.IsNullOrEmpty(part) || string.IsNullOrEmpty(gate.renderer) || string.IsNullOrEmpty(gate.animation))
+                {
+                    continue;
+                }
+                Read(node, "lit", ref gate.lit);
+                Read(node, "dark", ref gate.dark);
+                part = part.Replace('_', '.');
+                if (!s.gates.TryGetValue(part, out List<GlowGate> list))
+                {
+                    s.gates.Add(part, list = new List<GlowGate>());
+                }
+                list.Add(gate);
             }
 
             s.distance = Mathf.Max(1f, s.distance);
             s.intensity = Mathf.Max(0f, s.intensity);
             s.glow = Mathf.Max(0f, s.glow);
+            s.coloredGlow = Mathf.Clamp01(s.coloredGlow);
             s.shadowNearPlane = Mathf.Max(0.1f, s.shadowNearPlane);
             return s;
         }

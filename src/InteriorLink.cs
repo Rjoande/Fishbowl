@@ -45,15 +45,21 @@ namespace Fishbowl
         // Walked by hand: Unity's own search skips inactive objects, as prefabs are.
         internal static bool InProp(Transform transform)
         {
+            return PropOf(transform) != null;
+        }
+
+        internal static InternalProp PropOf(Transform transform)
+        {
             while (transform != null)
             {
-                if (transform.GetComponent<InternalProp>() != null)
+                InternalProp prop = transform.GetComponent<InternalProp>();
+                if (prop != null)
                 {
-                    return true;
+                    return prop;
                 }
                 transform = transform.parent;
             }
-            return false;
+            return null;
         }
 
         internal bool Follows(InternalModel current)

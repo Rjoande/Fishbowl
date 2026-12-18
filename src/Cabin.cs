@@ -11,10 +11,29 @@ namespace Fishbowl
     /// </summary>
     internal sealed class Cabin
     {
+        // The panes of one gate on this part, and how open it was last set.
+        private sealed class Gate
+        {
+            internal LightSettings.GlowGate rule;
+            internal ModuleAnimateGeneric animation;
+            internal readonly List<Material> panes = new List<Material>();
+            internal float applied = -1f;
+        }
+
         private sealed class Lamp
         {
             internal Light source;
+            // The other lights of the interior this lamp stands for, once merged.
+            internal List<Light> merged;
+            // While merging: the lamp this one is folded into, and where that one ends up.
+            internal Lamp owner;
+            internal Vector3 middle;
+            internal int members;
+            internal float reach;
+            // What a merged lamp is dimmed by, to light the seats as its lamps did.
+            internal float gain = 1f;
             internal Light proxy;
+            internal bool shadowed;
             internal bool on;
             internal float intensity;
             internal Color color;
@@ -30,12 +49,33 @@ namespace Fishbowl
         private const float HullMargin = 0.2f;
         private const float HullStep = 0.05f;
 
+        // Reach of the lamp given to interiors without any, in metres: some carry
+        // scenery around them, which says nothing of the size of the cabin.
+        private const float FallbackRange = 5f;
+
+        // What ShineFix's glass shader needs to glow: a texture to glow with, and
+        // the switches that let it through at the strength of ShineFix's own menu.
+        private const string GlassShader = "ShineFix/Glass";
+        private const string GlassPane = "ShineFixGlass ";
+
+        // Colours less saturated than this glow as white does: warm whites are white.
+        private const float WhiteSaturation = 0.25f;
+        private static readonly int UseEmissive = Shader.PropertyToID("_UseEmissive");
+        private static readonly int Emissive = Shader.PropertyToID("_Emissive");
+        private static readonly int EmissionScale = Shader.PropertyToID("_WindowEmissionScale");
+        private static readonly int EmissionControl = Shader.PropertyToID("_WindowEmissionControl");
+
         // ShineFix stands the interior in the part with this turn.
         private static readonly Quaternion InteriorTurn = Quaternion.Euler(90f, 0f, 180f);
 
         private static readonly List<Renderer> rendererBuffer = new List<Renderer>();
         private static readonly List<Material> materialBuffer = new List<Material>();
         private static readonly List<Collider> hullBuffer = new List<Collider>();
+        private static readonly List<Lamp> lampBuffer = new List<Lamp>();
+        private static readonly List<Lamp> keptBuffer = new List<Lamp>();
+        private static Vector3 sortEye;
+        private static readonly Comparison<Lamp> NearestFirst = (a, b) =>
+            (a.proxy.transform.position - sortEye).sqrMagnitude.CompareTo((b.proxy.transform.position - sortEye).sqrMagnitude);
 
         private readonly Part part;
         private readonly LightSettings settings;
@@ -43,7 +83,10 @@ namespace Fishbowl
         private readonly PartSwitch control;
         private readonly List<Renderer> twoSided = new List<Renderer>();
         private readonly Matrix4x4 correction = Matrix4x4.identity;
-        private readonly LightSettings.LampTuning tuning;
+        private LightSettings.LampTuning tuning;
+        private string builtInterior;
+        private Vector3 eye;
+        private readonly List<Gate> gates = new List<Gate>();
 
         private InternalModel model;
         private bool built;
@@ -65,7 +108,18 @@ namespace Fishbowl
             this.settings = settings;
             control = new PartSwitch(part);
             correction = InteriorCorrection(part);
-            tuning = settings.Tuning(part.partInfo.name);
+            tuning = settings.Tuning(part.partInfo.name, InteriorName(part));
+            foreach (LightSettings.GlowGate rule in settings.Gates(part.partInfo.name))
+            {
+                foreach (PartModule module in part.Modules)
+                {
+                    if (module is ModuleAnimateGeneric animation && animation.animationName == rule.animation)
+                    {
+                        gates.Add(new Gate { rule = rule, animation = animation });
+                        break;
+                    }
+                }
+            }
         }
 
         internal static string InteriorName(Part part)
@@ -81,6 +135,7 @@ namespace Fishbowl
 
         internal void Measure(Vector3 eye)
         {
+            this.eye = eye;
             Distance = part == null ? float.MaxValue : Vector3.Distance(part.transform.position, eye);
         }
 
@@ -100,20 +155,27 @@ namespace Fishbowl
 
             // How much of the cabin ShineFix shows: all of it up close, then less and
             // less, as its windows turn opaque.
+            // Looked for far away too: the panes have to be ready to glow there.
+            if (Time.unscaledTime >= nextGlassCheck)
+            {
+                nextGlassCheck = Time.unscaledTime + GlassCheckInterval + UnityEngine.Random.Range(0f, 0.5f);
+                glass = FindGlass();
+                // Reviva can give the part another interior while no one is aboard.
+                if (built && !live && InteriorName(part) != builtInterior)
+                {
+                    built = false;
+                }
+            }
             float near = 0f;
             if (Distance < settings.distance)
             {
-                if (Time.unscaledTime >= nextGlassCheck)
-                {
-                    nextGlassCheck = Time.unscaledTime + GlassCheckInterval;
-                    glass = HasShineFixGlass();
-                }
                 if (glass)
                 {
                     float t = Mathf.InverseLerp(settings.distance * 0.8f, settings.distance, Distance);
                     near = 1f - t * t * (3f - 2f * t);
                 }
             }
+            UpdateGates();
             UpdateGlow(current, 1f - near);
 
             float fade = exterior && budget > 0 ? near : 0f;
@@ -157,6 +219,10 @@ namespace Fishbowl
                 count++;
             }
             SetLit(count > 0);
+            if (count > 0)
+            {
+                ShareShadows(count);
+            }
             return count;
         }
 
@@ -166,6 +232,42 @@ namespace Fishbowl
             link = null;
             SetLit(false);
             ClearLamps();
+        }
+
+        // In a cabin crowded with lamps only the nearest to the camera cast shadows:
+        // each costs six views of the scene. The others stay lit, so no section of a
+        // long cabin goes dark.
+        private void ShareShadows(int lit)
+        {
+            if (!settings.shadows)
+            {
+                return;
+            }
+            bool all = settings.shadowLamps <= 0 || lit <= settings.shadowLamps;
+            if (!all)
+            {
+                lampBuffer.Clear();
+                for (int i = 0; i < lamps.Count; i++)
+                {
+                    if (lamps[i].proxy.enabled)
+                    {
+                        lampBuffer.Add(lamps[i]);
+                    }
+                }
+                sortEye = eye;
+                lampBuffer.Sort(NearestFirst);
+            }
+            for (int i = 0; i < (all ? lamps.Count : lampBuffer.Count); i++)
+            {
+                Lamp lamp = all ? lamps[i] : lampBuffer[i];
+                bool wanted = all || i < settings.shadowLamps;
+                if (lamp.shadowed != wanted)
+                {
+                    lamp.shadowed = wanted;
+                    lamp.proxy.shadows = !wanted ? LightShadows.None : settings.softShadows ? LightShadows.Soft : LightShadows.Hard;
+                }
+            }
+            lampBuffer.Clear();
         }
 
         private void Prepare(InternalModel current)
@@ -199,6 +301,29 @@ namespace Fishbowl
             if (link.Update() && settings.log)
             {
                 Debug.Log("[Fishbowl] Cabin lights: " + part.partInfo.name + ", " + link.Describe());
+            }
+        }
+
+        // A pane that an animation moves away from the cabin glows less and less as
+        // it goes: the visor of AirplanePlus's Droopnose Cockpit, down in the nose.
+        private void UpdateGates()
+        {
+            for (int i = 0; i < gates.Count; i++)
+            {
+                Gate gate = gates[i];
+                float open = 1f - Mathf.InverseLerp(gate.rule.lit, gate.rule.dark, gate.animation.GetScalar);
+                if (Mathf.Abs(open - gate.applied) < 0.01f)
+                {
+                    continue;
+                }
+                gate.applied = open;
+                for (int j = 0; j < gate.panes.Count; j++)
+                {
+                    if (gate.panes[j] != null)
+                    {
+                        gate.panes[j].SetFloat(EmissionScale, open);
+                    }
+                }
             }
         }
 
@@ -254,19 +379,53 @@ namespace Fishbowl
                 }
             }
             float top = sum.maxColorComponent;
-            return top <= 0f ? Color.black : sum * ((link == null ? 1f : link.Brightness) / top);
+            if (top <= 0f)
+            {
+                return Color.black;
+            }
+            // A saturated colour looks brighter than white at the same peak.
+            float lowest = Mathf.Min(sum.r, Mathf.Min(sum.g, sum.b));
+            float tamed = Mathf.Lerp(1f, settings.coloredGlow, Mathf.InverseLerp(WhiteSaturation, 1f, (top - lowest) / top));
+            return sum * (tamed * (link == null ? 1f : link.Brightness) / top);
         }
 
         // The state of a light of the interior, as its props left it. One that only
         // follows the part is read as its author left it: Level fades it.
         private void Read(Lamp lamp)
         {
-            Light source = lamp.source;
+            lamp.on = IsOn(lamp.source);
+            lamp.intensity = lamp.on ? lamp.source.intensity : 0f;
+            if (lamp.merged != null)
+            {
+                // A lamp that stands for several shines as all of them that are lit.
+                for (int i = 0; i < lamp.merged.Count; i++)
+                {
+                    Light other = lamp.merged[i];
+                    if (other != null && IsOn(other))
+                    {
+                        lamp.on = true;
+                        lamp.intensity += other.intensity;
+                    }
+                }
+                lamp.intensity *= lamp.gain;
+            }
+            lamp.color = lamp.tinted ? tuning.color.Value : lamp.source.color;
+        }
+
+        private bool IsOn(Light source)
+        {
             bool native = false;
             bool free = link != null && link.IsFree(source, out native);
-            lamp.on = (free ? native : source.enabled) && ActiveBelow(source.transform, model.transform);
-            lamp.intensity = source.intensity;
-            lamp.color = lamp.tinted ? tuning.color.Value : source.color;
+            return (free ? native : source.enabled) && ActiveBelow(source.transform, model.transform);
+        }
+
+        // A class colour is for plain lamps: white ones, and the usual warm white.
+        // A lamp its author gave a colour of its own keeps it.
+        private static bool IsPlain(Color color)
+        {
+            float top = color.maxColorComponent;
+            float lowest = Mathf.Min(color.r, Mathf.Min(color.g, color.b));
+            return top - lowest <= 0.06f || (color.r >= color.g && color.g >= color.b && color.b >= 0.68f);
         }
 
         // How far the part's own light control is switched on, 0 to 1.
@@ -307,7 +466,9 @@ namespace Fishbowl
         }
 
         // A window ShineFix has taken over shows in the shader of the part's model.
-        private bool HasShineFixGlass()
+        // Its panes glow with the cabin-light texture of the part; one without any,
+        // as the visor of AirplanePlus's Droopnose Cockpit, is given plain white.
+        private bool FindGlass()
         {
             Transform root = part.transform.Find("model");
             if (root == null)
@@ -316,22 +477,61 @@ namespace Fishbowl
             }
             root.GetComponentsInChildren(true, rendererBuffer);
             bool found = false;
-            for (int i = 0; i < rendererBuffer.Count && !found; i++)
+            bool light = control.CanGlow && settings.glow > 0f;
+            for (int i = 0; i < gates.Count; i++)
             {
+                gates[i].panes.Clear();
+            }
+            for (int i = 0; i < rendererBuffer.Count; i++)
+            {
+                if (found && !light)
+                {
+                    break;
+                }
+                Gate gate = GateOf(rendererBuffer[i].name);
                 rendererBuffer[i].GetSharedMaterials(materialBuffer);
                 for (int j = 0; j < materialBuffer.Count; j++)
                 {
                     Material material = materialBuffer[j];
-                    if (material != null && material.shader != null && material.shader.name.StartsWith("ShineFix/", StringComparison.Ordinal))
+                    if (material == null || material.shader == null || !material.shader.name.StartsWith("ShineFix/", StringComparison.Ordinal))
                     {
-                        found = true;
-                        break;
+                        continue;
+                    }
+                    found = true;
+                    if (light && material.shader.name == GlassShader && material.HasProperty(UseEmissive)
+                        && material.GetFloat(UseEmissive) < 0.5f)
+                    {
+                        material.SetTexture(Emissive, Texture2D.whiteTexture);
+                        material.SetFloat(UseEmissive, 1f);
+                        material.SetFloat(EmissionScale, 1f);
+                        material.SetFloat(EmissionControl, 1f);
+                    }
+                    if (gate != null && light && material.shader.name == GlassShader)
+                    {
+                        gate.panes.Add(material);
+                        gate.applied = -1f;
                     }
                 }
             }
             rendererBuffer.Clear();
             materialBuffer.Clear();
             return found;
+        }
+
+        // The gate a renderer belongs to: by its own name, or as the pane ShineFix
+        // made of the renderer of that name.
+        private Gate GateOf(string renderer)
+        {
+            for (int i = 0; i < gates.Count; i++)
+            {
+                string name = gates[i].rule.renderer;
+                if (renderer == name || (renderer.Length == GlassPane.Length + name.Length
+                    && renderer.StartsWith(GlassPane, StringComparison.Ordinal) && renderer.EndsWith(name, StringComparison.Ordinal)))
+                {
+                    return gates[i];
+                }
+            }
+            return null;
         }
 
         // Copies the lights of the living interior when the part has one, else of
@@ -344,10 +544,13 @@ namespace Fishbowl
             // Asked each time: Reviva can give the part another interior.
             string interior = live ? null : InteriorName(part);
             model = live ? current : interior == null ? null : PartLoader.GetInternalPart(interior);
+            builtInterior = interior;
             if (model == null)
             {
                 return;
             }
+            string interiorNow = live && !string.IsNullOrEmpty(model.internalName) ? model.internalName : InteriorName(part);
+            tuning = settings.Tuning(part.partInfo.name, interiorNow);
 
             Transform root = model.transform;
             Vector3 scale = root.lossyScale;
@@ -375,7 +578,8 @@ namespace Fishbowl
                 lamp.proxy.cookie = source.cookie;
                 lamp.proxy.cookieSize = source.cookieSize;
                 // Lights inside a prop keep their colour: they are its own display.
-                lamp.tinted = tuning.color.HasValue && !InteriorLink.InProp(source.transform);
+                lamp.tinted = tuning.color.HasValue && !InteriorLink.InProp(source.transform)
+                    && (tuning.repaint || IsPlain(source.color) || source.color == tuning.color.Value);
                 if (lamp.tinted && live && settings.interiorView)
                 {
                     source.color = tuning.color.Value;
@@ -387,11 +591,12 @@ namespace Fishbowl
                 }
             }
             hullBuffer.Clear();
+            int merged = Merge(pose);
 
             bool fallback = lamps.Count == 0 && settings.fallbackLamp;
             if (fallback && bounded)
             {
-                Lamp lamp = AddLamp(pose * Matrix4x4.Translate(bounds.center), LightType.Point, Mathf.Max(1f, bounds.extents.magnitude));
+                Lamp lamp = AddLamp(pose * Matrix4x4.Translate(bounds.center), LightType.Point, Mathf.Clamp(bounds.extents.magnitude, 1f, FallbackRange));
                 lamp.on = true;
                 lamp.intensity = settings.fallbackIntensity;
                 lamp.color = tuning.color ?? settings.fallbackColor;
@@ -402,8 +607,216 @@ namespace Fishbowl
                 Debug.Log("[Fishbowl] Cabin lights: " + part.partInfo.name + ", " + lamps.Count + " lamps from the "
                     + (live ? "living interior" : "interior prefab") + (fallback ? " (none of its own)" : "")
                     + (moved > 0 ? " (" + moved + " brought inside the hull)" : "")
-                    + ", " + control.Count + " light controls");
+                    + (merged > 0 ? " (" + merged + " merged into others)" : "")
+                    + ", " + control.Count + " light controls; interior " + interiorNow
+                    + ", light x" + tuning.intensity.ToString("0.##", System.Globalization.CultureInfo.InvariantCulture)
+                    + ", range x" + tuning.range.ToString("0.##", System.Globalization.CultureInfo.InvariantCulture)
+                    + (tuning.color.HasValue ? ", colour " + ColorUtility.ToHtmlStringRGB(tuning.color.Value)
+                        + (string.IsNullOrEmpty(tuning.cabinClass) ? "" : " of class " + tuning.cabinClass) : ", own colours"));
             }
+        }
+
+        // A cabin with a crowd of lamps is as bright with fewer: those of one kind
+        // that stand close together become one, in their middle, as bright as all of
+        // them. Lamps apart from the rest stay, so no section goes dark. Kinds are
+        // told by colour and by the knob that switches them, so each knob keeps its own.
+        private int Merge(Matrix4x4 pose)
+        {
+            if (settings.mergeAbove <= 0 || lamps.Count <= settings.mergeAbove)
+            {
+                return 0;
+            }
+            Dictionary<string, string> owners = LampOwners.Of(model);
+            float before = SeatLight(pose, false);
+            int gone = 0;
+            for (int first = 0; first < lamps.Count; first++)
+            {
+                Lamp head = lamps[first];
+                if (!Mergeable(head))
+                {
+                    continue;
+                }
+                // The lamps of this kind not looked at yet.
+                lampBuffer.Clear();
+                for (int i = first; i < lamps.Count; i++)
+                {
+                    if (Mergeable(lamps[i]) && lamps[i].source.color == head.source.color
+                        && Owner(owners, lamps[i].source) == Owner(owners, head.source))
+                    {
+                        lampBuffer.Add(lamps[i]);
+                    }
+                }
+                if (lampBuffer.Count < 2)
+                {
+                    continue;
+                }
+
+                // Keep the ones farthest from each other, until all the rest are close to one kept.
+                keptBuffer.Clear();
+                keptBuffer.Add(head);
+                while (true)
+                {
+                    Lamp farthest = null;
+                    float reach = settings.mergeDistance;
+                    foreach (Lamp lamp in lampBuffer)
+                    {
+                        float distance = float.MaxValue;
+                        foreach (Lamp kept in keptBuffer)
+                        {
+                            distance = Mathf.Min(distance, Vector3.Distance(lamp.proxy.transform.localPosition, kept.proxy.transform.localPosition));
+                        }
+                        if (distance > reach)
+                        {
+                            reach = distance;
+                            farthest = lamp;
+                        }
+                    }
+                    if (farthest == null)
+                    {
+                        break;
+                    }
+                    keptBuffer.Add(farthest);
+                }
+
+                // Each of the rest goes to the kept lamp nearest to it, chosen before any moves.
+                foreach (Lamp kept in keptBuffer)
+                {
+                    kept.owner = null;
+                    kept.middle = kept.proxy.transform.localPosition;
+                    kept.members = 1;
+                    kept.reach = 0f;
+                }
+                foreach (Lamp lamp in lampBuffer)
+                {
+                    if (!keptBuffer.Contains(lamp))
+                    {
+                        lamp.owner = Nearest(lamp);
+                    }
+                }
+                foreach (Lamp lamp in lampBuffer)
+                {
+                    Lamp kept = lamp.owner;
+                    if (kept == null)
+                    {
+                        continue;
+                    }
+                    kept.middle += lamp.proxy.transform.localPosition;
+                    kept.members++;
+                    (kept.merged ?? (kept.merged = new List<Light>())).Add(lamp.source);
+                    kept.proxy.range = Mathf.Max(kept.proxy.range, lamp.proxy.range);
+                    kept.reach = Mathf.Max(kept.reach, Vector3.Distance(kept.proxy.transform.localPosition, lamp.proxy.transform.localPosition));
+                    UnityEngine.Object.Destroy(lamp.proxy.gameObject);
+                    lamps.Remove(lamp);
+                    gone++;
+                }
+                foreach (Lamp kept in keptBuffer)
+                {
+                    if (kept.members > 1)
+                    {
+                        // From the middle it has to reach as far as its lamps did.
+                        kept.proxy.transform.localPosition = kept.middle / kept.members;
+                        kept.proxy.range += kept.reach;
+                        Read(kept);
+                    }
+                }
+            }
+            lampBuffer.Clear();
+            keptBuffer.Clear();
+
+            // Fewer lamps, nearer the seats, light them more: dim the merged ones until
+            // the seats get, on average, what they got.
+            if (gone > 0 && before > 0f)
+            {
+                float apart = SeatLight(pose, false, true);
+                float together = SeatLight(pose, true, false);
+                float gain = together > 0f ? Mathf.Clamp((before - apart) / together, 0.1f, 2f) : 1f;
+                for (int i = 0; i < lamps.Count; i++)
+                {
+                    if (lamps[i].merged != null)
+                    {
+                        lamps[i].gain = gain;
+                        Read(lamps[i]);
+                    }
+                }
+            }
+            return gone;
+        }
+
+        // The light the lamps give at the seats, on average, by Unity's falloff; of the
+        // merged lamps alone, or of the others alone, when asked.
+        private float SeatLight(Matrix4x4 pose, bool mergedOnly, bool singleOnly = false)
+        {
+            float sum = 0f;
+            int seats = 0;
+            foreach (InternalSeat seat in model.seats)
+            {
+                // A prefab has not looked its seats up yet.
+                Transform place = seat == null ? null : seat.seatTransform != null ? seat.seatTransform
+                    : string.IsNullOrEmpty(seat.seatTransformName) ? null : model.FindModelTransform(seat.seatTransformName);
+                if (place == null)
+                {
+                    continue;
+                }
+                Vector3 at = (pose * PoseInModel(place)).GetColumn(3);
+                seats++;
+                for (int i = 0; i < lamps.Count; i++)
+                {
+                    Lamp lamp = lamps[i];
+                    if (lamp.source == null || (mergedOnly && lamp.merged == null) || (singleOnly && lamp.merged != null))
+                    {
+                        continue;
+                    }
+                    float range = lamp.proxy.range;
+                    float distance = Vector3.Distance(lamp.proxy.transform.localPosition, at);
+                    if (distance < range)
+                    {
+                        float intensity = lamp.source.intensity;
+                        for (int j = 0; lamp.merged != null && j < lamp.merged.Count; j++)
+                        {
+                            intensity += lamp.merged[j].intensity;
+                        }
+                        sum += intensity / (1f + 25f * distance * distance / (range * range));
+                    }
+                }
+            }
+            return seats == 0 ? 0f : sum / seats;
+        }
+
+        // The knob a light answers to: one that names it, one that takes every light,
+        // or the prop the light is built into, which then drives it by itself.
+        private static string Owner(Dictionary<string, string> owners, Light light)
+        {
+            if (owners.TryGetValue(light.name, out string owner))
+            {
+                return owner;
+            }
+            InternalProp prop = InteriorLink.PropOf(light.transform);
+            if (prop != null)
+            {
+                return "prop:" + prop.propName;
+            }
+            return owners.TryGetValue(LampOwners.Every, out owner) ? owner : "";
+        }
+
+        private static bool Mergeable(Lamp lamp)
+        {
+            return lamp.source != null && lamp.merged == null && lamp.proxy.type == LightType.Point;
+        }
+
+        private static Lamp Nearest(Lamp lamp)
+        {
+            Lamp nearest = null;
+            float least = float.MaxValue;
+            foreach (Lamp kept in keptBuffer)
+            {
+                float distance = Vector3.Distance(lamp.proxy.transform.localPosition, kept.proxy.transform.localPosition);
+                if (distance < least)
+                {
+                    least = distance;
+                    nearest = kept;
+                }
+            }
+            return nearest;
         }
 
         private Lamp AddLamp(Matrix4x4 local, LightType type, float range)
@@ -442,7 +855,7 @@ namespace Fishbowl
                 light.shadows = LightShadows.None;
             }
 
-            Lamp lamp = new Lamp { proxy = light };
+            Lamp lamp = new Lamp { proxy = light, shadowed = settings.shadows };
             lamps.Add(lamp);
             return lamp;
         }
