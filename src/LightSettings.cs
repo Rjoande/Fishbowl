@@ -49,8 +49,10 @@ namespace Fishbowl
         // drawn; 0 is no glow.
         internal float glow = 0.8f;
 
-        // How much of that glow a fully saturated colour keeps; white keeps it all.
-        internal float coloredGlow = 0.5f;
+        // How much of that glow a colour keeps once it is as saturated as
+        // coloredSaturation, 0 to 1; white keeps it all, colours in between less.
+        internal float coloredGlow = 0.2f;
+        internal float coloredSaturation = 0.6f;
 
         /// <summary>Corrections to the lamps of one part, from FISHBOWL_CABIN_LAMP.</summary>
         internal sealed class LampTuning
@@ -58,6 +60,9 @@ namespace Fishbowl
             internal float intensity = 1f;
             internal float range = 1f;
             internal float glow = 1f;
+            // What the lights of the living interior itself are dimmed by: the cabin
+            // as its crew sees it, in the IVA view.
+            internal float interiorIntensity = 1f;
             internal Color? color;
             internal string cabinClass;
             // A colour named for this very cabin repaints all its lamps; one that comes
@@ -135,6 +140,7 @@ namespace Fishbowl
                 Read(node, "interiorView", ref s.interiorView);
                 Read(node, "glow", ref s.glow);
                 Read(node, "coloredGlow", ref s.coloredGlow);
+                Read(node, "coloredSaturation", ref s.coloredSaturation);
                 Read(node, "mergeAbove", ref s.mergeAbove);
                 Read(node, "mergeDistance", ref s.mergeDistance);
                 Read(node, "shadowLamps", ref s.shadowLamps);
@@ -145,13 +151,21 @@ namespace Fishbowl
                 }
             }
 
-            // One colour for every cabin of a class, from FISHBOWL_CABIN_CLASS.
+            // One colour for every cabin of a class, from FISHBOWL_CABIN_CLASS, and
+            // if it names one, one light inside.
             Dictionary<string, Color> classes = new Dictionary<string, Color>();
+            Dictionary<string, float> classInside = new Dictionary<string, float>();
             foreach (ConfigNode node in GameDatabase.Instance.GetConfigNodes("FISHBOWL_CABIN_CLASS"))
             {
                 if (node.HasValue("name") && node.HasValue("color"))
                 {
                     classes[node.GetValue("name")] = ConfigNode.ParseColor(node.GetValue("color"));
+                }
+                if (node.HasValue("name") && node.HasValue("interiorIntensity"))
+                {
+                    float inside = 1f;
+                    Read(node, "interiorIntensity", ref inside);
+                    classInside[node.GetValue("name")] = inside;
                 }
             }
 
@@ -167,6 +181,11 @@ namespace Fishbowl
                 Read(node, "intensity", ref tuning.intensity);
                 Read(node, "range", ref tuning.range);
                 Read(node, "glow", ref tuning.glow);
+                if (!string.IsNullOrEmpty(tuning.cabinClass) && classInside.TryGetValue(tuning.cabinClass, out float sharedInside))
+                {
+                    tuning.interiorIntensity = sharedInside;
+                }
+                Read(node, "interiorIntensity", ref tuning.interiorIntensity);
                 if (node.HasValue("color"))
                 {
                     tuning.color = ConfigNode.ParseColor(node.GetValue("color"));
@@ -185,6 +204,8 @@ namespace Fishbowl
                 }
                 tuning.intensity = Mathf.Max(0f, tuning.intensity);
                 tuning.range = Mathf.Max(0.01f, tuning.range);
+                // Never zero: the lamps outside are read back through it.
+                tuning.interiorIntensity = Mathf.Max(0.01f, tuning.interiorIntensity);
                 if (!string.IsNullOrEmpty(part))
                 {
                     // KSP turns the underscores of part names into dots.
@@ -218,6 +239,8 @@ namespace Fishbowl
             s.intensity = Mathf.Max(0f, s.intensity);
             s.glow = Mathf.Max(0f, s.glow);
             s.coloredGlow = Mathf.Clamp01(s.coloredGlow);
+            // Above the saturation that still counts as white, or the ramp has no length.
+            s.coloredSaturation = Mathf.Clamp(s.coloredSaturation, 0.3f, 1f);
             s.shadowNearPlane = Mathf.Max(0.1f, s.shadowNearPlane);
             return s;
         }

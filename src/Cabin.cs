@@ -17,6 +17,8 @@ namespace Fishbowl
             internal LightSettings.GlowGate rule;
             internal ModuleAnimateGeneric animation;
             internal readonly List<Material> panes = new List<Material>();
+            // The same windows in the hull's own material, drawn where the pane is not.
+            internal readonly List<Material> hulls = new List<Material>();
             internal float applied = -1f;
         }
 
@@ -42,6 +44,14 @@ namespace Fishbowl
             internal Color appliedColor;
         }
 
+        // A light of the living interior dimmed here: by how much, and what it was
+        // left at, to tell when a prop has set it since.
+        private struct Dimmed
+        {
+            internal float factor;
+            internal float value;
+        }
+
         private const float GlassCheckInterval = 2f;
         private const float FarReadInterval = 0.5f;
 
@@ -58,18 +68,26 @@ namespace Fishbowl
         private const string GlassShader = "ShineFix/Glass";
         private const string GlassPane = "ShineFixGlass ";
 
+        // Where the cabin is not drawn ShineFix puts the pane away and the hull draws
+        // the window again, in this shader: it glows by the same rule, less the scale.
+        private const string HullShader = "ShineFix/DeferredHull";
+
         // Colours less saturated than this glow as white does: warm whites are white.
         private const float WhiteSaturation = 0.25f;
         private static readonly int UseEmissive = Shader.PropertyToID("_UseEmissive");
         private static readonly int Emissive = Shader.PropertyToID("_Emissive");
         private static readonly int EmissionScale = Shader.PropertyToID("_WindowEmissionScale");
         private static readonly int EmissionControl = Shader.PropertyToID("_WindowEmissionControl");
+        private static readonly int WholeGlass = Shader.PropertyToID("_WholeGlass");
+        private static readonly int GlassMask = Shader.PropertyToID("_GlassMask");
+        private static readonly int MaskFromAlpha = Shader.PropertyToID("_MaskFromAlpha");
 
         // ShineFix stands the interior in the part with this turn.
         private static readonly Quaternion InteriorTurn = Quaternion.Euler(90f, 0f, 180f);
 
         private static readonly List<Renderer> rendererBuffer = new List<Renderer>();
         private static readonly List<Material> materialBuffer = new List<Material>();
+        private static readonly List<Material> hullMaterialBuffer = new List<Material>();
         private static readonly List<Collider> hullBuffer = new List<Collider>();
         private static readonly List<Lamp> lampBuffer = new List<Lamp>();
         private static readonly List<Lamp> keptBuffer = new List<Lamp>();
@@ -87,6 +105,8 @@ namespace Fishbowl
         private string builtInterior;
         private Vector3 eye;
         private readonly List<Gate> gates = new List<Gate>();
+        private readonly Dictionary<Light, Dimmed> dimmed = new Dictionary<Light, Dimmed>();
+        private InternalModel dimmedModel;
 
         private InternalModel model;
         private bool built;
@@ -324,6 +344,14 @@ namespace Fishbowl
                         gate.panes[j].SetFloat(EmissionScale, open);
                     }
                 }
+                // The hull's shader has no such scale: its emissive switch does it.
+                for (int j = 0; j < gate.hulls.Count; j++)
+                {
+                    if (gate.hulls[j] != null)
+                    {
+                        gate.hulls[j].SetFloat(UseEmissive, open);
+                    }
+                }
             }
         }
 
@@ -385,7 +413,7 @@ namespace Fishbowl
             }
             // A saturated colour looks brighter than white at the same peak.
             float lowest = Mathf.Min(sum.r, Mathf.Min(sum.g, sum.b));
-            float tamed = Mathf.Lerp(1f, settings.coloredGlow, Mathf.InverseLerp(WhiteSaturation, 1f, (top - lowest) / top));
+            float tamed = Mathf.Lerp(1f, settings.coloredGlow, Mathf.InverseLerp(WhiteSaturation, settings.coloredSaturation, (top - lowest) / top));
             return sum * (tamed * (link == null ? 1f : link.Brightness) / top);
         }
 
@@ -394,7 +422,7 @@ namespace Fishbowl
         private void Read(Lamp lamp)
         {
             lamp.on = IsOn(lamp.source);
-            lamp.intensity = lamp.on ? lamp.source.intensity : 0f;
+            lamp.intensity = lamp.on ? Native(lamp.source) : 0f;
             if (lamp.merged != null)
             {
                 // A lamp that stands for several shines as all of them that are lit.
@@ -404,12 +432,42 @@ namespace Fishbowl
                     if (other != null && IsOn(other))
                     {
                         lamp.on = true;
-                        lamp.intensity += other.intensity;
+                        lamp.intensity += Native(other);
                     }
                 }
                 lamp.intensity *= lamp.gain;
             }
             lamp.color = lamp.tinted ? tuning.color.Value : lamp.source.color;
+        }
+
+        // How bright the author made a light of the interior: what it shines at now,
+        // less the dimming given here. One a prop has set since is the prop's again.
+        private float Native(Light source)
+        {
+            if (dimmed.TryGetValue(source, out Dimmed mark) && mark.factor != 1f)
+            {
+                if (Mathf.Approximately(source.intensity, mark.value))
+                {
+                    return source.intensity / mark.factor;
+                }
+                dimmed[source] = new Dimmed { factor = 1f, value = source.intensity };
+            }
+            return source.intensity;
+        }
+
+        // The cabin as its crew sees it is lit by the interior's own lights: they are
+        // dimmed once, those inside a prop left alone as its own display.
+        private void DimInside(Light source)
+        {
+            if (dimmed.ContainsKey(source) || InteriorLink.InProp(source.transform))
+            {
+                return;
+            }
+            if (tuning.interiorIntensity != 1f)
+            {
+                source.intensity *= tuning.interiorIntensity;
+            }
+            dimmed.Add(source, new Dimmed { factor = tuning.interiorIntensity, value = source.intensity });
         }
 
         private bool IsOn(Light source)
@@ -481,6 +539,7 @@ namespace Fishbowl
             for (int i = 0; i < gates.Count; i++)
             {
                 gates[i].panes.Clear();
+                gates[i].hulls.Clear();
             }
             for (int i = 0; i < rendererBuffer.Count; i++)
             {
@@ -506,16 +565,90 @@ namespace Fishbowl
                         material.SetFloat(EmissionScale, 1f);
                         material.SetFloat(EmissionControl, 1f);
                     }
-                    if (gate != null && light && material.shader.name == GlassShader)
+                    if (!light || material.shader.name != GlassShader)
+                    {
+                        continue;
+                    }
+                    if (gate != null)
                     {
                         gate.panes.Add(material);
                         gate.applied = -1f;
+                    }
+                    if (material.HasProperty(UseEmissive) && material.GetFloat(UseEmissive) >= 0.5f
+                        && material.GetTexture(Emissive) == Texture2D.whiteTexture)
+                    {
+                        LightHull(rendererBuffer[i], j, material, gate);
                     }
                 }
             }
             rendererBuffer.Clear();
             materialBuffer.Clear();
             return found;
+        }
+
+        // A pane that glows plain white over a hull that does not is one lit here: far
+        // away the hull stands in for it, so it is given the same glow. A window that
+        // is a mesh of its own glows whole, one cut out of the hull only inside its mask.
+        private void LightHull(Renderer pane, int index, Material glass, Gate gate)
+        {
+            Transform parent = pane.transform.parent;
+            Renderer source = parent == null || !pane.name.StartsWith(GlassPane, StringComparison.Ordinal) ? null : parent.GetComponent<Renderer>();
+            if (source == null)
+            {
+                return;
+            }
+            source.GetSharedMaterials(hullMaterialBuffer);
+            Material hull = index < hullMaterialBuffer.Count ? hullMaterialBuffer[index] : null;
+            hullMaterialBuffer.Clear();
+            if (hull == null || hull.shader == null || hull.shader.name != HullShader || !hull.HasProperty(UseEmissive))
+            {
+                return;
+            }
+            if (hull.GetFloat(UseEmissive) < 0.5f)
+            {
+                Texture windows = WindowsOf(glass);
+                if (windows == null)
+                {
+                    return;
+                }
+                hull.SetTexture(Emissive, windows);
+                hull.SetTextureScale(Emissive, Vector2.one);
+                hull.SetTextureOffset(Emissive, Vector2.zero);
+                if (hull.HasProperty(EmissionControl))
+                {
+                    hull.SetFloat(EmissionControl, 1f);
+                }
+                if (gate == null)
+                {
+                    hull.SetFloat(UseEmissive, 1f);
+                }
+            }
+            if (gate != null)
+            {
+                gate.hulls.Add(hull);
+                gate.applied = -1f;
+            }
+        }
+
+        // What of a hull is window, as a texture to glow with: all of it, or the
+        // pane's mask. A mask of one channel would glow red, one read from the alpha
+        // of the hull's texture is not a texture of its own: those hulls stay dark.
+        private static Texture WindowsOf(Material glass)
+        {
+            if (glass.HasProperty(WholeGlass) && glass.GetFloat(WholeGlass) > 0.5f)
+            {
+                return Texture2D.whiteTexture;
+            }
+            if (!glass.HasProperty(GlassMask) || (glass.HasProperty(MaskFromAlpha) && glass.GetFloat(MaskFromAlpha) > 0.5f))
+            {
+                return null;
+            }
+            Texture2D mask = glass.GetTexture(GlassMask) as Texture2D;
+            if (mask == null || mask == Texture2D.blackTexture || mask.format == TextureFormat.R8 || mask.format == TextureFormat.Alpha8)
+            {
+                return null;
+            }
+            return mask;
         }
 
         // The gate a renderer belongs to: by its own name, or as the pane ShineFix
@@ -551,6 +684,11 @@ namespace Fishbowl
             }
             string interiorNow = live && !string.IsNullOrEmpty(model.internalName) ? model.internalName : InteriorName(part);
             tuning = settings.Tuning(part.partInfo.name, interiorNow);
+            if (model != dimmedModel)
+            {
+                dimmed.Clear();
+                dimmedModel = model;
+            }
 
             Transform root = model.transform;
             Vector3 scale = root.lossyScale;
@@ -584,6 +722,10 @@ namespace Fishbowl
                 {
                     source.color = tuning.color.Value;
                 }
+                if (live && settings.interiorView)
+                {
+                    DimInside(source);
+                }
                 Read(lamp);
                 if (bounded && PullInside(lamp.proxy.transform, centre))
                 {
@@ -611,6 +753,7 @@ namespace Fishbowl
                     + ", " + control.Count + " light controls; interior " + interiorNow
                     + ", light x" + tuning.intensity.ToString("0.##", System.Globalization.CultureInfo.InvariantCulture)
                     + ", range x" + tuning.range.ToString("0.##", System.Globalization.CultureInfo.InvariantCulture)
+                    + (tuning.interiorIntensity != 1f ? ", inside x" + tuning.interiorIntensity.ToString("0.##", System.Globalization.CultureInfo.InvariantCulture) : "")
                     + (tuning.color.HasValue ? ", colour " + ColorUtility.ToHtmlStringRGB(tuning.color.Value)
                         + (string.IsNullOrEmpty(tuning.cabinClass) ? "" : " of class " + tuning.cabinClass) : ", own colours"));
             }
@@ -770,10 +913,10 @@ namespace Fishbowl
                     float distance = Vector3.Distance(lamp.proxy.transform.localPosition, at);
                     if (distance < range)
                     {
-                        float intensity = lamp.source.intensity;
+                        float intensity = Native(lamp.source);
                         for (int j = 0; lamp.merged != null && j < lamp.merged.Count; j++)
                         {
-                            intensity += lamp.merged[j].intensity;
+                            intensity += Native(lamp.merged[j]);
                         }
                         sum += intensity / (1f + 25f * distance * distance / (range * range));
                     }
