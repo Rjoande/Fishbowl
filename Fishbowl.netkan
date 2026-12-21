@@ -1,0 +1,23 @@
+spec_version: v1.4
+identifier: Fishbowl
+name: Fishbowl
+abstract: Smoked window glass, window opacity by kind of part and cabin lights seen through the windows, on top of ShineFix.
+author: Rjoande
+$kref: '#/ckan/github/Rjoande/Fishbowl'
+$vref: '#/ckan/ksp-avc'
+x_netkan_version_edit: '^[vV]?(?<version>.+)$'
+x_netkan_github:
+  prereleases: false
+license:
+  - MIT
+  - CC-BY-NC-SA-4.0
+resources:
+  repository: https://github.com/Rjoande/Fishbowl
+tags:
+  - plugin
+  - config
+  - graphics
+  - crewed
+depends:
+  - name: ModuleManager
+  - name: ShineFix
