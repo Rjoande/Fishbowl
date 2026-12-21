@@ -9,8 +9,8 @@
 - Lamp colour by kind of cabin, such as night-vision green in fighters and warm white in airliners, and a light level set for each interior.
 - Windows glow in the colour of the cabin lamps only from too far away to see inside.
 - The lights of the IVA view, the light props of RasterPropMonitor and MAS and the part's light control stay in step.
-- Light control for crewed parts that lack one, among them Near Future Spacecraft Mk3B, Tantares Hamal and BDMk22 Raptor.
-- See-through windows for parts ShineFix does not cover: OPT J cockpits and cabins, OPT Mk2 Legacy and Stail cockpits, BDMk22 Raptor cockpits.
+- Light control for crewed parts that lack one, among them Near Future Spacecraft Mk3B, Tantares Hamal and Knes Hermes HRM.
+- See-through windows for parts ShineFix does not cover: OPT J cockpits and cabins, OPT Mk2 Legacy and Stail cockpits.
 - AirplanePlus cockpits keep their glass when painted with Reforged Materials Redux, colour only.
 - AirplanePlus MK1/0 Caged Inline Cockpit: the hull no longer runs closed under the canopy.
 
