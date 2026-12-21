@@ -1,4 +1,4 @@
-# Fishbowl — Smoked windows and cabin lights for Kerbal Space Program
+# Fishbowl - Smoked windows and cabin lights for Kerbal Space Program
 
 > **In development.** There is no release yet: what is in this repository
 > is a work in progress and changes between test rounds.
@@ -50,10 +50,9 @@ Fishbowl relies on how ShineFix builds its glass. It is developed and
 tested against the ShineFix version named above; a newer one may need a
 newer Fishbowl.
 
-Not meant to be used with Real Windows: with ShineFix the interior would
-be drawn twice.
+Not compatible with Real Windows.
 
-The Raptor cockpits of BDMk22 are not covered yet.
+The Raptor cockpits of BDMk22 are not fully covered yet.
 
 ## Installation
 
