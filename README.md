@@ -1,48 +1,95 @@
-# Fishbowl — Reflective tinted windows for Kerbal Space Program
+# Fishbowl — Smoked windows and cabin lights for Kerbal Space Program
 
-> **Private project, not distributed.** There is no release and none is
-> planned for now.
+> **In development.** There is no release yet: what is in this repository
+> is a work in progress and changes between test rounds.
 
 Fishbowl is a set of ModuleManager patches, plus a small plugin for the
 cabin lights, on top of
 [ShineFix](https://github.com/rockmeowstar/KSP_ShineFix), which draws the
-reflective glass and the visible interiors. Fishbowl only changes how that
-glass looks and behaves:
+reflective glass and the visible interiors. Fishbowl does not draw any
+glass of its own: it changes how ShineFix's glass looks and how the cabin
+behind it is lit. Without ShineFix it does nothing.
 
-- smoked grey tint on every window pane, in place of the stock light blue;
-- window opacity by kind of part: spacecraft capsules stay darkest,
-  aircraft cockpits are the clearest, rover cabins sit in between;
-- cabin lights light up the cabin inside, with or without crew aboard;
-  the windows glow, in the colour of the cabin lamps, only from too far
-  away to see in;
-- the lights of the IVA view, the light props of RasterPropMonitor and
-  MAS, and the part's light control stay in step;
-- ShineFix profiles for parts it does not cover yet (OPT J series
-  cockpits and cabins);
-- a corrected model for the AirplanePlus MK1/0 Caged Inline Cockpit, whose
-  hull ran closed under the canopy.
+## What it does
 
-An earlier version drew its own glass with a custom shader; that code is
-no longer part of the project.
+- **Smoked glass.** A dark grey tint on every window pane, in place of the
+  stock light blue. Glass that is not a window (lenses, visors, lamp jars,
+  greenhouse panels) keeps its own colour.
+- **Opacity by kind of part.** Spacecraft capsules stay darkest; aircraft
+  and shuttle cockpits are the clearest; cupolas, greenhouses, picture
+  windows and rover cabins sit in between.
+- **Cabin lights.** The Lights action (`U`) lights the cabin you see
+  through the windows, with or without crew aboard, from the interior's
+  own lamps. The light stays inside the hull and leaves only through the
+  windows.
+- **Lamp colours.** Each kind of cabin has its light: night-vision green
+  in fighters, red in vintage ones, warm white in airliners and capsules,
+  grow light in greenhouses. Lamps their author gave a colour keep it.
+- **Glow from afar.** The windows glow, in the colour of the cabin lamps,
+  only from too far away to see inside.
+- **One switch.** The lights of the IVA view, the light props of
+  RasterPropMonitor and MAS and the part's light control stay in step:
+  the last one used wins.
+- **More windows.** ShineFix profiles for parts it does not cover: OPT J
+  cockpits and cabins, OPT Mk2 Legacy and Stail cockpits. A light control
+  for crewed parts that have none.
+- **Paint.** AirplanePlus cockpits keep their glass when painted with
+  Reforged Materials Redux, colour only: a finish, or the *Even paint
+  shine* option, still loses it.
+- **MK1/0 Caged Inline Cockpit** (AirplanePlus): a corrected model, whose
+  hull no longer runs closed under the canopy.
 
 ## Requirements
 
-- Kerbal Space Program 1.12.5
+- Kerbal Space Program 1.12.x
 - [ModuleManager](https://github.com/sarbian/ModuleManager)
-- ShineFix 2.0.15, with Deferred
+- [ShineFix](https://github.com/rockmeowstar/KSP_ShineFix) 2.0.26, with
+  its own requirements (Deferred, Shabby, Harmony)
+
+Fishbowl relies on how ShineFix builds its glass. It is developed and
+tested against the ShineFix version named above; a newer one may need a
+newer Fishbowl.
 
 Not meant to be used with Real Windows: with ShineFix the interior would
 be drawn twice.
+
+The Raptor cockpits of BDMk22 are not covered yet.
+
+## Installation
+
+Copy `GameData/Fishbowl` into the `GameData` folder of the game, next to
+`000_ShineFixDynamic`. In ShineFix's **SF** menu keep the transparent
+windows on; *Window opacity* at 80 % and *Emission strength* at 50 % are
+the values Fishbowl is tuned for.
+
+## Configuration
+
+The settings are plain config nodes, read at load:
+
+- `FISHBOWL_CABIN_LIGHTS` in `Lights.cfg`: lamps on or off, overall
+  intensity, shadows, how many lamps are lit at once, strength of the glow
+  from afar.
+- `FISHBOWL_CABIN_LAMP` and `FISHBOWL_CABIN_CLASS` in `Interiors.cfg`:
+  colour, intensity, range and glow for each interior, or for a part, and
+  one colour for each class of cabin.
+
+Change them with a ModuleManager patch of your own rather than by editing
+the files, so that an update does not undo it.
 
 ## License
 
 [MIT](LICENSE).
 
-## Credits
-
-Author: Rjoande. Built with the help of Claude Code.
-
 `GameData/Fishbowl/AirplanePlus/zerocockpit/model.mu` is adapted from
 AirplanePlus by blackheart612, licensed under
 [CC BY-NC-SA 4.0](https://creativecommons.org/licenses/by-nc-sa/4.0/); the
 MIT license does not cover it.
+
+## Credits
+
+Author: Rjoande. Built with the help of Claude Code.
+
+ShineFix is by rockmeowstar; AirplanePlus by blackheart612.
+
+An earlier version drew its own glass with a custom shader; that code is
+no longer part of the project.
