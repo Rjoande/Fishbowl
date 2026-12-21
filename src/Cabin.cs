@@ -11,7 +11,8 @@ namespace Fishbowl
     /// </summary>
     internal sealed class Cabin
     {
-        // The panes of one gate on this part, and how open it was last set.
+        // The panes of one gate on this part, and how open it was last set. One that
+        // opens with the distance has no animation.
         private sealed class Gate
         {
             internal LightSettings.GlowGate rule;
@@ -74,6 +75,10 @@ namespace Fishbowl
 
         // Colours less saturated than this glow as white does: warm whites are white.
         private const float WhiteSaturation = 0.25f;
+
+        // ShineFix takes a hull's glow for switched off below a half when it makes
+        // its materials again: a hull dimmed here stays above that.
+        private const float HullGlowFloor = 0.55f;
         private static readonly int UseEmissive = Shader.PropertyToID("_UseEmissive");
         private static readonly int Emissive = Shader.PropertyToID("_Emissive");
         private static readonly int EmissionScale = Shader.PropertyToID("_WindowEmissionScale");
@@ -117,10 +122,11 @@ namespace Fishbowl
         private InteriorLink link;
         private float nextFarRead;
         private Color glow = Color.black;
+        private bool gatedGlow;
 
         internal float Distance { get; private set; }
 
-        internal bool Glowing => glow.maxColorComponent > 0f && Level() > 0f;
+        internal bool Glowing => (glow.maxColorComponent > 0f || gatedGlow) && Level() > 0f;
 
         internal Cabin(Part part, LightSettings settings)
         {
@@ -131,6 +137,15 @@ namespace Fishbowl
             tuning = settings.Tuning(part.partInfo.name, InteriorName(part));
             foreach (LightSettings.GlowGate rule in settings.Gates(part.partInfo.name))
             {
+                if (rule.distance)
+                {
+                    // Windows that glow by the curves of the light module are dimmed there.
+                    if (!control.CanGlow)
+                    {
+                        gates.Add(new Gate { rule = rule });
+                    }
+                    continue;
+                }
                 foreach (PartModule module in part.Modules)
                 {
                     if (module is ModuleAnimateGeneric animation && animation.animationName == rule.animation)
@@ -195,7 +210,7 @@ namespace Fishbowl
                     near = 1f - t * t * (3f - 2f * t);
                 }
             }
-            UpdateGates();
+            UpdateGates(1f - near);
             UpdateGlow(current, 1f - near);
 
             float fade = exterior && budget > 0 ? near : 0f;
@@ -326,12 +341,30 @@ namespace Fishbowl
 
         // A pane that an animation moves away from the cabin glows less and less as
         // it goes: the visor of AirplanePlus's Droopnose Cockpit, down in the nose.
-        private void UpdateGates()
+        // One that glows by the part's own doing, as where the lights animation of
+        // Bluedog's Dona-LK217 lights its windows with the lenses of its spotlights,
+        // glows only where the cabin is not drawn, as much as the other windows do.
+        private void UpdateGates(float far)
         {
+            gatedGlow = false;
             for (int i = 0; i < gates.Count; i++)
             {
                 Gate gate = gates[i];
-                float open = 1f - Mathf.InverseLerp(gate.rule.lit, gate.rule.dark, gate.animation.GetScalar);
+                float open;
+                float hull;
+                if (gate.rule.distance)
+                {
+                    float top = Mathf.Clamp01(settings.glow * tuning.glow);
+                    open = far * top;
+                    // The hull draws what is not window up close, at its full glow, and
+                    // the windows far away, where it takes over from the pane.
+                    hull = Mathf.Max(HullGlowFloor, 1f - far * (1f - top));
+                    gatedGlow |= open > 0f && (gate.panes.Count > 0 || gate.hulls.Count > 0);
+                }
+                else
+                {
+                    open = hull = 1f - Mathf.InverseLerp(gate.rule.lit, gate.rule.dark, gate.animation.GetScalar);
+                }
                 if (Mathf.Abs(open - gate.applied) < 0.01f)
                 {
                     continue;
@@ -349,7 +382,7 @@ namespace Fishbowl
                 {
                     if (gate.hulls[j] != null)
                     {
-                        gate.hulls[j].SetFloat(UseEmissive, open);
+                        gate.hulls[j].SetFloat(UseEmissive, hull);
                     }
                 }
             }
@@ -543,7 +576,7 @@ namespace Fishbowl
             }
             for (int i = 0; i < rendererBuffer.Count; i++)
             {
-                if (found && !light)
+                if (found && !light && gates.Count == 0)
                 {
                     break;
                 }
@@ -565,7 +598,8 @@ namespace Fishbowl
                         material.SetFloat(EmissionScale, 1f);
                         material.SetFloat(EmissionControl, 1f);
                     }
-                    if (!light || material.shader.name != GlassShader)
+                    bool byDistance = gate != null && gate.rule.distance;
+                    if (material.shader.name != GlassShader || !(light || byDistance))
                     {
                         continue;
                     }
@@ -574,7 +608,17 @@ namespace Fishbowl
                         gate.panes.Add(material);
                         gate.applied = -1f;
                     }
-                    if (material.HasProperty(UseEmissive) && material.GetFloat(UseEmissive) >= 0.5f
+                    if (byDistance)
+                    {
+                        // Its glow is the part's own: the hull keeps its texture, and
+                        // one ShineFix has left dark stays dark.
+                        Material hull = HullOf(rendererBuffer[i], j);
+                        if (hull != null && hull.GetFloat(UseEmissive) > 0f)
+                        {
+                            gate.hulls.Add(hull);
+                        }
+                    }
+                    else if (material.HasProperty(UseEmissive) && material.GetFloat(UseEmissive) >= 0.5f
                         && material.GetTexture(Emissive) == Texture2D.whiteTexture)
                     {
                         LightHull(rendererBuffer[i], j, material, gate);
@@ -591,16 +635,8 @@ namespace Fishbowl
         // is a mesh of its own glows whole, one cut out of the hull only inside its mask.
         private void LightHull(Renderer pane, int index, Material glass, Gate gate)
         {
-            Transform parent = pane.transform.parent;
-            Renderer source = parent == null || !pane.name.StartsWith(GlassPane, StringComparison.Ordinal) ? null : parent.GetComponent<Renderer>();
-            if (source == null)
-            {
-                return;
-            }
-            source.GetSharedMaterials(hullMaterialBuffer);
-            Material hull = index < hullMaterialBuffer.Count ? hullMaterialBuffer[index] : null;
-            hullMaterialBuffer.Clear();
-            if (hull == null || hull.shader == null || hull.shader.name != HullShader || !hull.HasProperty(UseEmissive))
+            Material hull = HullOf(pane, index);
+            if (hull == null)
             {
                 return;
             }
@@ -628,6 +664,22 @@ namespace Fishbowl
                 gate.hulls.Add(hull);
                 gate.applied = -1f;
             }
+        }
+
+        // The hull's material under a pane, where ShineFix draws the hull: the pane is
+        // a child of the hull's renderer, its materials in the same order.
+        private static Material HullOf(Renderer pane, int index)
+        {
+            Transform parent = pane.transform.parent;
+            Renderer source = parent == null || !pane.name.StartsWith(GlassPane, StringComparison.Ordinal) ? null : parent.GetComponent<Renderer>();
+            if (source == null)
+            {
+                return null;
+            }
+            source.GetSharedMaterials(hullMaterialBuffer);
+            Material hull = index < hullMaterialBuffer.Count ? hullMaterialBuffer[index] : null;
+            hullMaterialBuffer.Clear();
+            return hull == null || hull.shader == null || hull.shader.name != HullShader || !hull.HasProperty(UseEmissive) ? null : hull;
         }
 
         // What of a hull is window, as a texture to glow with: all of it, or the

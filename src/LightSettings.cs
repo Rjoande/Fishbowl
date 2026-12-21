@@ -80,8 +80,9 @@ namespace Fishbowl
         internal int shadowLamps = 12;
 
         /// <summary>
-        /// A pane that moves with an animation and glows only while it stands in
-        /// front of the cabin, from FISHBOWL_WINDOW_GLOW.
+        /// A pane whose glow is held back, from FISHBOWL_WINDOW_GLOW: one that moves
+        /// with an animation glows only while it stands in front of the cabin, one
+        /// that glows by the part's own doing only where the cabin is not drawn.
         /// </summary>
         internal sealed class GlowGate
         {
@@ -89,6 +90,7 @@ namespace Fishbowl
             internal string animation;
             internal float lit;
             internal float dark = 1f;
+            internal bool distance;
         }
 
         private static readonly List<GlowGate> NoGates = new List<GlowGate>();
@@ -221,7 +223,9 @@ namespace Fishbowl
             {
                 string part = node.GetValue("part");
                 GlowGate gate = new GlowGate { renderer = node.GetValue("renderer"), animation = node.GetValue("animation") };
-                if (string.IsNullOrEmpty(part) || string.IsNullOrEmpty(gate.renderer) || string.IsNullOrEmpty(gate.animation))
+                Read(node, "distance", ref gate.distance);
+                if (string.IsNullOrEmpty(part) || string.IsNullOrEmpty(gate.renderer)
+                    || (string.IsNullOrEmpty(gate.animation) && !gate.distance))
                 {
                     continue;
                 }
