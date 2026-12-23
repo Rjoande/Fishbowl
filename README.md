@@ -1,4 +1,4 @@
-# Fishbowl - Smoked windows and cabin lights for Kerbal Space Program
+![Fishbowl - Smoked windows and cabin lights](https://rjoande.github.io/headers/fishbowl.jpg)
 
 > **In development.** There is no release yet: what is in this repository
 > is a work in progress and changes between test rounds.
