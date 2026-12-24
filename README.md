@@ -71,9 +71,18 @@ The settings are plain config nodes, read at load:
 - `FISHBOWL_CABIN_LAMP` and `FISHBOWL_CABIN_CLASS` in `Interiors.cfg`:
   colour, intensity, range and glow for each interior, or for a part, and
   one colour for each class of cabin.
+- `FISHBOWL_PART_LAMP` in `Lights.cfg`: lamps of a part itself, for a space
+  its interior does not reach, such as the plant racks of a greenhouse.
 
 Change them with a ModuleManager patch of your own rather than by editing
 the files, so that an update does not undo it.
+
+## Known issues
+
+- MK1 Viewer's Cockpit and MK3S1 Cockpit (AirplanePlus) with the MAS
+  interiors of Airplane Plus IVA Pack: on a newly launched craft the
+  part's light control does not light the cabin until the cabin light knob
+  has been turned once from the IVA view.
 
 ## License
 

@@ -7,7 +7,8 @@ namespace Fishbowl
 {
     /// <summary>
     /// The lamps of one crewed part: a copy of each light of its interior, placed
-    /// in the cabin ShineFix draws behind the windows.
+    /// in the cabin ShineFix draws behind the windows, and those given to the part
+    /// itself.
     /// </summary>
     internal sealed class Cabin
     {
@@ -26,6 +27,8 @@ namespace Fishbowl
         private sealed class Lamp
         {
             internal Light source;
+            // A lamp of the part itself: it copies no light and takes no tuning.
+            internal bool fixture;
             // The other lights of the interior this lamp stands for, once merged.
             internal List<Light> merged;
             // While merging: the lamp this one is folded into, and where that one ends up.
@@ -120,6 +123,7 @@ namespace Fishbowl
         private float nextGlassCheck;
         private bool lit;
         private InteriorLink link;
+        private int fixtures;
         private float nextFarRead;
         private Color glow = Color.black;
         private bool gatedGlow;
@@ -221,7 +225,8 @@ namespace Fishbowl
             }
 
             Prepare(current);
-            float level = Level() * fade * settings.intensity * tuning.intensity;
+            float level = Level() * fade * settings.intensity;
+            float tuned = level * tuning.intensity;
             int count = 0;
             for (int i = 0; i < lamps.Count; i++)
             {
@@ -230,7 +235,7 @@ namespace Fishbowl
                 {
                     Read(lamp);
                 }
-                float intensity = lamp.on && count < budget ? lamp.intensity * level : 0f;
+                float intensity = lamp.on && count < budget ? lamp.intensity * (lamp.fixture ? level : tuned) : 0f;
                 if (intensity <= 0f)
                 {
                     if (lamp.proxy.enabled)
@@ -427,14 +432,16 @@ namespace Fishbowl
             control.Glow(wanted);
         }
 
-        // The mix of the lit lamps, as bright as the knobs of the cabin are set.
+        // The mix of the lit lamps, as bright as the knobs of the cabin are set. A
+        // part with lamps of its own glows by those alone: they light what its
+        // windows show.
         private Color LampColor()
         {
             Color sum = Color.black;
             for (int i = 0; i < lamps.Count; i++)
             {
                 Lamp lamp = lamps[i];
-                if (lamp.on)
+                if (lamp.on && lamp.fixture == (fixtures > 0))
                 {
                     sum += lamp.color * (lamp.intensity * lamp.proxy.range);
                 }
@@ -732,6 +739,7 @@ namespace Fishbowl
             builtInterior = interior;
             if (model == null)
             {
+                AddFixtures();
                 return;
             }
             string interiorNow = live && !string.IsNullOrEmpty(model.internalName) ? model.internalName : InteriorName(part);
@@ -762,7 +770,7 @@ namespace Fishbowl
                 {
                     continue;
                 }
-                Lamp lamp = AddLamp(pose * PoseInModel(source.transform), source.type, source.range);
+                Lamp lamp = AddLamp(pose * PoseInModel(source.transform), source.type, source.range * tuning.range);
                 lamp.source = source;
                 lamp.proxy.spotAngle = source.spotAngle;
                 lamp.proxy.cookie = source.cookie;
@@ -790,18 +798,22 @@ namespace Fishbowl
             bool fallback = lamps.Count == 0 && settings.fallbackLamp;
             if (fallback && bounded)
             {
-                Lamp lamp = AddLamp(pose * Matrix4x4.Translate(bounds.center), LightType.Point, Mathf.Clamp(bounds.extents.magnitude, 1f, FallbackRange));
+                Lamp lamp = AddLamp(pose * Matrix4x4.Translate(bounds.center), LightType.Point,
+                    Mathf.Clamp(bounds.extents.magnitude, 1f, FallbackRange) * tuning.range);
                 lamp.on = true;
                 lamp.intensity = settings.fallbackIntensity;
                 lamp.color = tuning.color ?? settings.fallbackColor;
             }
+            int interiorLamps = lamps.Count;
+            AddFixtures();
 
             if (settings.log)
             {
-                Debug.Log("[Fishbowl] Cabin lights: " + part.partInfo.name + ", " + lamps.Count + " lamps from the "
+                Debug.Log("[Fishbowl] Cabin lights: " + part.partInfo.name + ", " + interiorLamps + " lamps from the "
                     + (live ? "living interior" : "interior prefab") + (fallback ? " (none of its own)" : "")
                     + (moved > 0 ? " (" + moved + " brought inside the hull)" : "")
                     + (merged > 0 ? " (" + merged + " merged into others)" : "")
+                    + (fixtures > 0 ? " and " + fixtures + " of the part" : "")
                     + ", " + control.Count + " light controls; interior " + interiorNow
                     + ", light x" + tuning.intensity.ToString("0.##", System.Globalization.CultureInfo.InvariantCulture)
                     + ", range x" + tuning.range.ToString("0.##", System.Globalization.CultureInfo.InvariantCulture)
@@ -809,6 +821,22 @@ namespace Fishbowl
                     + (tuning.color.HasValue ? ", colour " + ColorUtility.ToHtmlStringRGB(tuning.color.Value)
                         + (string.IsNullOrEmpty(tuning.cabinClass) ? "" : " of class " + tuning.cabinClass) : ", own colours"));
             }
+        }
+
+        // The lamps given to the part itself, where they were set: they are lit
+        // whenever the part's lights are on.
+        private void AddFixtures()
+        {
+            List<LightSettings.PartLamp> given = settings.PartLamps(part.partInfo.name);
+            for (int i = 0; i < given.Count; i++)
+            {
+                Lamp lamp = AddLamp(Matrix4x4.Translate(given[i].position), LightType.Point, given[i].range);
+                lamp.fixture = true;
+                lamp.on = true;
+                lamp.intensity = given[i].intensity;
+                lamp.color = given[i].color;
+            }
+            fixtures = given.Count;
         }
 
         // A cabin with a crowd of lamps is as bright with fewer: those of one kind
@@ -1029,7 +1057,7 @@ namespace Fishbowl
             Light light = holder.AddComponent<Light>();
             light.enabled = false;
             light.type = type;
-            light.range = range * tuning.range;
+            light.range = range;
             light.cullingMask = 1;
             light.renderMode = LightRenderMode.Auto;
             light.bounceIntensity = 0f;
@@ -1259,6 +1287,7 @@ namespace Fishbowl
                 }
             }
             lamps.Clear();
+            fixtures = 0;
             built = false;
         }
     }

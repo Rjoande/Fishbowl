@@ -93,6 +93,27 @@ namespace Fishbowl
             internal bool distance;
         }
 
+        /// <summary>
+        /// A lamp of the part itself, from FISHBOWL_PART_LAMP: light for a space the
+        /// interior does not reach, as the growing racks around the crew corridor of
+        /// a greenhouse. Where a part has some, its windows glow in their colour.
+        /// </summary>
+        internal sealed class PartLamp
+        {
+            internal Vector3 position;
+            internal float range;
+            internal float intensity;
+            internal Color color;
+        }
+
+        private static readonly List<PartLamp> NoPartLamps = new List<PartLamp>();
+        private readonly Dictionary<string, List<PartLamp>> partLamps = new Dictionary<string, List<PartLamp>>();
+
+        internal List<PartLamp> PartLamps(string part)
+        {
+            return partLamps.TryGetValue(part, out List<PartLamp> found) ? found : NoPartLamps;
+        }
+
         private static readonly List<GlowGate> NoGates = new List<GlowGate>();
         private readonly Dictionary<string, List<GlowGate>> gates = new Dictionary<string, List<GlowGate>>();
 
@@ -216,6 +237,36 @@ namespace Fishbowl
                 else
                 {
                     s.byInterior[interior] = tuning;
+                }
+            }
+
+            // One node gives every lamp of a kind: a position each, in the part's space.
+            foreach (ConfigNode node in GameDatabase.Instance.GetConfigNodes("FISHBOWL_PART_LAMP"))
+            {
+                string part = node.GetValue("part");
+                if (string.IsNullOrEmpty(part) || !node.HasValue("position"))
+                {
+                    continue;
+                }
+                float range = 1f;
+                float intensity = 1f;
+                Read(node, "range", ref range);
+                Read(node, "intensity", ref intensity);
+                Color color = node.HasValue("color") ? ConfigNode.ParseColor(node.GetValue("color")) : s.fallbackColor;
+                part = part.Replace('_', '.');
+                if (!s.partLamps.TryGetValue(part, out List<PartLamp> list))
+                {
+                    s.partLamps.Add(part, list = new List<PartLamp>());
+                }
+                foreach (string position in node.GetValues("position"))
+                {
+                    list.Add(new PartLamp
+                    {
+                        position = ConfigNode.ParseVector3(position),
+                        range = Mathf.Max(0.01f, range),
+                        intensity = Mathf.Max(0f, intensity),
+                        color = color,
+                    });
                 }
             }
 
