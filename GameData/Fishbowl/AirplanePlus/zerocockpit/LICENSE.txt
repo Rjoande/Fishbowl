@@ -1,0 +1,15 @@
+The model in this folder is not covered by the MIT license of Fishbowl.
+
+model.mu is adapted from the model of the MK1/0 Caged Inline Cockpit
+(Parts/Command/zerocockpit) of AirplanePlus, (c) blackheart612, whose assets
+are licensed under the Creative Commons Attribution-NonCommercial-ShareAlike
+4.0 International license (CC BY-NC-SA 4.0).
+
+Change made: the part of the hull that ran closed under the canopy has been
+cut out. Nothing else in the model was changed.
+
+The adapted model is distributed under the same license, CC BY-NC-SA 4.0:
+https://creativecommons.org/licenses/by-nc-sa/4.0/
+
+The two .dds files beside it are small stand-ins made for Fishbowl, not
+textures of AirplanePlus: in the game the part keeps using its own.

@@ -53,7 +53,7 @@ newer Fishbowl.
 
 Not compatible with Real Windows.
 
-The Raptor cockpits of BDMk22 are not fully covered yet.
+The Raptor cockpits of BDMk22 are not covered yet.
 
 ## Installation
 
