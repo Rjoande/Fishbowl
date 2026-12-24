@@ -11,7 +11,7 @@
 - The lights of the IVA view, the light props of RasterPropMonitor and MAS and the part's light control stay in step.
 - Hydroponics Modules of Stockalike Station Parts Expansion Redux (2.5 m and 3.75 m): grow lamps on the plant racks, cool white in the crew corridor.
 - Light control for crewed parts that lack one, among them Near Future Spacecraft Mk3B, Tantares Hamal and Knes Hermes HRM.
-- See-through windows for parts ShineFix does not cover: OPT J cockpits and cabins, OPT Mk2 Legacy and Stail cockpits.
+- See-through windows for parts ShineFix does not cover: OPT J cockpits and cabins; OPT Mk2, Mk2 Legacy, Stail, K Avatar Custom and K TAV Shuttle cockpits; the cabins of Grounded.
 - AirplanePlus cockpits keep their glass when painted with Reforged Materials Redux, colour only.
 - AirplanePlus MK1/0 Caged Inline Cockpit: the hull no longer runs closed under the canopy.
 

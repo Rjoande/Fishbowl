@@ -31,8 +31,9 @@ behind it is lit. Without ShineFix it does nothing.
   RasterPropMonitor and MAS and the part's light control stay in step:
   the last one used wins.
 - **More windows.** ShineFix profiles for parts it does not cover: OPT J
-  cockpits and cabins, OPT Mk2 Legacy and Stail cockpits. A light control
-  for crewed parts that have none.
+  cockpits and cabins; the OPT Mk2, Mk2 Legacy, Stail, K Avatar Custom and
+  K TAV Shuttle cockpits; the cabins of Grounded. A light control for
+  crewed parts that have none.
 - **Paint.** AirplanePlus cockpits keep their glass when painted with
   Reforged Materials Redux, colour only: a finish, or the *Even paint
   shine* option, still loses it.
