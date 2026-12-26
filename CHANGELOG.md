@@ -10,6 +10,7 @@
 - Windows glow in the colour of the cabin lamps only from too far away to see inside.
 - The lights of the IVA view, the light props of RasterPropMonitor and MAS and the part's light control stay in step.
 - Hydroponics Modules of Stockalike Station Parts Expansion Redux (2.5 m and 3.75 m): grow lamps on the plant racks, cool white in the crew corridor.
+- Cultivation Module and Cultivation Dome of the same mod: lamps over the plants that the part's own spotlights leave dark.
 - Light control for crewed parts that lack one, among them Near Future Spacecraft Mk3B, Tantares Hamal and Knes Hermes HRM.
 - See-through windows for parts ShineFix does not cover: OPT J cockpits and cabins; OPT Mk2, Mk2 Legacy, Stail, K Avatar Custom and K TAV Shuttle cockpits; the cabins of Grounded.
 - AirplanePlus cockpits keep their glass when painted with Reforged Materials Redux, colour only.
@@ -17,5 +18,5 @@
 
 ### For modders
 - Cabin light settings in `FISHBOWL_CABIN_LIGHTS`; light per interior or part in `FISHBOWL_CABIN_LAMP`, colour per class in `FISHBOWL_CABIN_CLASS`.
-- `FISHBOWL_PART_LAMP` gives a part lamps of its own, for a space its interior does not reach; its windows then glow in their colour.
+- `FISHBOWL_PART_LAMP` gives a part lamps of its own, for a space its interior does not reach; its windows then glow in their colour. They cast shadows apart from the lamps of the interior, all of them unless the node sets `shadowLamps`.
 - `FISHBOWL_WINDOW_GLOW` holds back the glow of a pane that moves with an animation, or that glows by the part's own lights animation.

@@ -114,6 +114,15 @@ namespace Fishbowl
             return partLamps.TryGetValue(part, out List<PartLamp> found) ? found : NoPartLamps;
         }
 
+        // Most lamps of the part itself that cast shadows, the nearest to the camera:
+        // shadowLamps of its FISHBOWL_PART_LAMP. 0, the default, is all of them.
+        private readonly Dictionary<string, int> partShadowLamps = new Dictionary<string, int>();
+
+        internal int PartShadowLamps(string part)
+        {
+            return partShadowLamps.TryGetValue(part, out int found) ? found : 0;
+        }
+
         private static readonly List<GlowGate> NoGates = new List<GlowGate>();
         private readonly Dictionary<string, List<GlowGate>> gates = new Dictionary<string, List<GlowGate>>();
 
@@ -254,6 +263,12 @@ namespace Fishbowl
                 Read(node, "intensity", ref intensity);
                 Color color = node.HasValue("color") ? ConfigNode.ParseColor(node.GetValue("color")) : s.fallbackColor;
                 part = part.Replace('_', '.');
+                if (node.HasValue("shadowLamps"))
+                {
+                    int shadowLamps = 0;
+                    Read(node, "shadowLamps", ref shadowLamps);
+                    s.partShadowLamps[part] = Mathf.Max(0, shadowLamps);
+                }
                 if (!s.partLamps.TryGetValue(part, out List<PartLamp> list))
                 {
                     s.partLamps.Add(part, list = new List<PartLamp>());

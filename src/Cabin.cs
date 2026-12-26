@@ -124,6 +124,7 @@ namespace Fishbowl
         private bool lit;
         private InteriorLink link;
         private int fixtures;
+        private int fixtureShadows;
         private float nextFarRead;
         private Color glow = Color.black;
         private bool gatedGlow;
@@ -261,7 +262,7 @@ namespace Fishbowl
             SetLit(count > 0);
             if (count > 0)
             {
-                ShareShadows(count);
+                ShareShadows();
             }
             return count;
         }
@@ -276,31 +277,42 @@ namespace Fishbowl
 
         // In a cabin crowded with lamps only the nearest to the camera cast shadows:
         // each costs six views of the scene. The others stay lit, so no section of a
-        // long cabin goes dark.
-        private void ShareShadows(int lit)
+        // long cabin goes dark. The lamps of the part are counted apart, by its own
+        // limit: they fill spaces of their own, and must not take the shadows from a
+        // lamp of the interior, whose light would then pass the walls between.
+        private void ShareShadows()
         {
             if (!settings.shadows)
             {
                 return;
             }
-            bool all = settings.shadowLamps <= 0 || lit <= settings.shadowLamps;
+            ShareShadows(false, settings.shadowLamps);
+            if (fixtures > 0)
+            {
+                ShareShadows(true, fixtureShadows);
+            }
+        }
+
+        private void ShareShadows(bool fixture, int limit)
+        {
+            lampBuffer.Clear();
+            for (int i = 0; i < lamps.Count; i++)
+            {
+                if (lamps[i].proxy.enabled && lamps[i].fixture == fixture)
+                {
+                    lampBuffer.Add(lamps[i]);
+                }
+            }
+            bool all = limit <= 0 || lampBuffer.Count <= limit;
             if (!all)
             {
-                lampBuffer.Clear();
-                for (int i = 0; i < lamps.Count; i++)
-                {
-                    if (lamps[i].proxy.enabled)
-                    {
-                        lampBuffer.Add(lamps[i]);
-                    }
-                }
                 sortEye = eye;
                 lampBuffer.Sort(NearestFirst);
             }
-            for (int i = 0; i < (all ? lamps.Count : lampBuffer.Count); i++)
+            for (int i = 0; i < lampBuffer.Count; i++)
             {
-                Lamp lamp = all ? lamps[i] : lampBuffer[i];
-                bool wanted = all || i < settings.shadowLamps;
+                Lamp lamp = lampBuffer[i];
+                bool wanted = all || i < limit;
                 if (lamp.shadowed != wanted)
                 {
                     lamp.shadowed = wanted;
@@ -837,6 +849,7 @@ namespace Fishbowl
                 lamp.color = given[i].color;
             }
             fixtures = given.Count;
+            fixtureShadows = settings.PartShadowLamps(part.partInfo.name);
         }
 
         // A cabin with a crowd of lamps is as bright with fewer: those of one kind
