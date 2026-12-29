@@ -23,5 +23,6 @@ SOFTWARE.
 ------------------------------------------------------------------------------
 
 The license above does not cover AirplanePlus/zerocockpit/model.mu, adapted
-from AirplanePlus by blackheart612 and distributed under CC BY-NC-SA 4.0:
-see the LICENSE.txt in that folder.
+from AirplanePlus by blackheart612, nor AirplanePlus/Masks/ViewersLamp.png,
+derived from one of its textures. Both are distributed under CC BY-NC-SA 4.0:
+see the LICENSE.txt in each folder.

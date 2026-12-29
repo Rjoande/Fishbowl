@@ -128,6 +128,13 @@ namespace Fishbowl
         private float nextFarRead;
         private Color glow = Color.black;
         private bool gatedGlow;
+        private bool coarse;
+
+        // A light of the part's model with its own switch, and the materials of the
+        // mesh whose glow it paints: the pane up close, the hull from afar.
+        private readonly ModelLight partLight;
+        private Material lightPane;
+        private Material lightHull;
 
         internal float Distance { get; private set; }
 
@@ -140,6 +147,7 @@ namespace Fishbowl
             control = new PartSwitch(part);
             correction = InteriorCorrection(part);
             tuning = settings.Tuning(part.partInfo.name, InteriorName(part));
+            partLight = ModelLight.For(part, settings);
             foreach (LightSettings.GlowGate rule in settings.Gates(part.partInfo.name))
             {
                 if (rule.distance)
@@ -181,9 +189,11 @@ namespace Fishbowl
 
         /// <summary>
         /// Brings the lamps up to date and returns how many are lit, at most
-        /// <paramref name="budget"/>.
+        /// <paramref name="budget"/>. <paramref name="saving"/> is how much of their
+        /// cost to give up (CabinLights.Saving), <paramref name="shadows"/> how many
+        /// lamps may still cast shadows over the whole scene.
         /// </summary>
-        internal int Update(bool exterior, int budget)
+        internal int Update(bool exterior, int budget, int saving, ref int shadows)
         {
             if (part == null)
             {
@@ -207,7 +217,7 @@ namespace Fishbowl
                 }
             }
             float near = 0f;
-            if (Distance < settings.distance)
+            if (Distance < settings.distance && saving < 4)
             {
                 if (glass)
                 {
@@ -226,6 +236,14 @@ namespace Fishbowl
             }
 
             Prepare(current);
+            if (coarse != saving >= 1)
+            {
+                coarse = saving >= 1;
+                for (int i = 0; i < lamps.Count; i++)
+                {
+                    Detail(lamps[i].proxy);
+                }
+            }
             float level = Level() * fade * settings.intensity;
             float tuned = level * tuning.intensity;
             int count = 0;
@@ -262,7 +280,7 @@ namespace Fishbowl
             SetLit(count > 0);
             if (count > 0)
             {
-                ShareShadows();
+                ShareShadows(saving, ref shadows);
             }
             return count;
         }
@@ -271,6 +289,7 @@ namespace Fishbowl
         {
             link?.Release();
             link = null;
+            partLight?.Dispose();
             SetLit(false);
             ClearLamps();
         }
@@ -280,20 +299,32 @@ namespace Fishbowl
         // long cabin goes dark. The lamps of the part are counted apart, by its own
         // limit: they fill spaces of their own, and must not take the shadows from a
         // lamp of the interior, whose light would then pass the walls between.
-        private void ShareShadows()
+        private void ShareShadows(int saving, ref int shadows)
         {
             if (!settings.shadows)
             {
                 return;
             }
-            ShareShadows(false, settings.shadowLamps);
+            int granted = ShareShadows(false, Mathf.Min(settings.shadowLamps > 0 ? settings.shadowLamps : int.MaxValue, shadows));
+            if (shadows != int.MaxValue)
+            {
+                shadows -= granted;
+            }
             if (fixtures > 0)
             {
-                ShareShadows(true, fixtureShadows);
+                // Asked to save more, the lamps of the part go without.
+                int own = saving >= 3 ? 0 : Mathf.Min(fixtureShadows > 0 ? fixtureShadows : int.MaxValue, shadows);
+                granted = ShareShadows(true, own);
+                if (shadows != int.MaxValue)
+                {
+                    shadows -= granted;
+                }
             }
         }
 
-        private void ShareShadows(bool fixture, int limit)
+        // Gives shadows to the lit lamps of one kind, the nearest to the camera
+        // first, up to limit, and tells how many got them.
+        private int ShareShadows(bool fixture, int limit)
         {
             lampBuffer.Clear();
             for (int i = 0; i < lamps.Count; i++)
@@ -303,16 +334,21 @@ namespace Fishbowl
                     lampBuffer.Add(lamps[i]);
                 }
             }
-            bool all = limit <= 0 || lampBuffer.Count <= limit;
+            bool all = lampBuffer.Count <= limit;
             if (!all)
             {
                 sortEye = eye;
                 lampBuffer.Sort(NearestFirst);
             }
+            int granted = 0;
             for (int i = 0; i < lampBuffer.Count; i++)
             {
                 Lamp lamp = lampBuffer[i];
                 bool wanted = all || i < limit;
+                if (wanted)
+                {
+                    granted++;
+                }
                 if (lamp.shadowed != wanted)
                 {
                     lamp.shadowed = wanted;
@@ -320,6 +356,27 @@ namespace Fishbowl
                 }
             }
             lampBuffer.Clear();
+            return granted;
+        }
+
+        // How fine the shadows of a lamp are: as the settings say, or the coarsest
+        // when asked to save.
+        private void Detail(Light light)
+        {
+            if (light == null || !settings.shadows)
+            {
+                return;
+            }
+            if (coarse)
+            {
+                light.shadowCustomResolution = -1;
+                light.shadowResolution = LightShadowResolution.Low;
+            }
+            else
+            {
+                light.shadowResolution = LightShadowResolution.FromQualitySettings;
+                light.shadowCustomResolution = settings.shadowResolution > 0 ? settings.shadowResolution : -1;
+            }
         }
 
         private void Prepare(InternalModel current)
@@ -409,6 +466,15 @@ namespace Fishbowl
         // lamps and dimmed as they are.
         private void UpdateGlow(InternalModel current, float far)
         {
+            if (partLight != null)
+            {
+                // Windows and lens glow by a texture painted for them, each by its
+                // own switch: the curves of the light module stay flat.
+                float level = Level();
+                glow = control.CanGlow && settings.glow > 0f && far > 0f && level > 0f ? FarColor(current, far) * level : Color.black;
+                partLight.Update(glow, control, lightHull != null);
+                return;
+            }
             if (!control.CanGlow || settings.glow <= 0f)
             {
                 return;
@@ -421,19 +487,7 @@ namespace Fishbowl
                     // Nothing shows: keep the colour for the next time.
                     return;
                 }
-                Prepare(current);
-                if (live && Time.unscaledTime >= nextFarRead)
-                {
-                    nextFarRead = Time.unscaledTime + FarReadInterval;
-                    for (int i = 0; i < lamps.Count; i++)
-                    {
-                        if (lamps[i].source != null)
-                        {
-                            Read(lamps[i]);
-                        }
-                    }
-                }
-                wanted = LampColor() * (far * settings.glow * tuning.glow);
+                wanted = FarColor(current, far);
             }
             if (Mathf.Abs(wanted.r - glow.r) + Mathf.Abs(wanted.g - glow.g) + Mathf.Abs(wanted.b - glow.b) < 0.005f
                 && (wanted.maxColorComponent > 0f || glow.maxColorComponent <= 0f))
@@ -442,6 +496,25 @@ namespace Fishbowl
             }
             glow = wanted;
             control.Glow(wanted);
+        }
+
+        // The colour of the cabin lamps as the windows show it where the cabin is
+        // not drawn.
+        private Color FarColor(InternalModel current, float far)
+        {
+            Prepare(current);
+            if (live && Time.unscaledTime >= nextFarRead)
+            {
+                nextFarRead = Time.unscaledTime + FarReadInterval;
+                for (int i = 0; i < lamps.Count; i++)
+                {
+                    if (lamps[i].source != null)
+                    {
+                        Read(lamps[i]);
+                    }
+                }
+            }
+            return LampColor() * (far * settings.glow * tuning.glow);
         }
 
         // The mix of the lit lamps, as bright as the knobs of the cabin are set. A
@@ -593,13 +666,17 @@ namespace Fishbowl
                 gates[i].panes.Clear();
                 gates[i].hulls.Clear();
             }
+            lightPane = null;
+            lightHull = null;
+            string painted = partLight?.Renderer;
             for (int i = 0; i < rendererBuffer.Count; i++)
             {
-                if (found && !light && gates.Count == 0)
+                if (found && !light && gates.Count == 0 && painted == null)
                 {
                     break;
                 }
                 Gate gate = GateOf(rendererBuffer[i].name);
+                bool lens = painted != null && Named(rendererBuffer[i].name, painted);
                 rendererBuffer[i].GetSharedMaterials(materialBuffer);
                 for (int j = 0; j < materialBuffer.Count; j++)
                 {
@@ -609,6 +686,23 @@ namespace Fishbowl
                         continue;
                     }
                     found = true;
+                    if (lens)
+                    {
+                        // The mesh with the lamp: pane and hull glow by the texture
+                        // painted for it, which says where and in what colour.
+                        if (material.shader.name == GlassShader)
+                        {
+                            lightPane = material;
+                            Dress(material);
+                            material.SetFloat(EmissionScale, 1f);
+                            lightHull = HullOf(rendererBuffer[i], j);
+                            if (lightHull != null)
+                            {
+                                Dress(lightHull);
+                            }
+                        }
+                        continue;
+                    }
                     if (light && material.shader.name == GlassShader && material.HasProperty(UseEmissive)
                         && material.GetFloat(UseEmissive) < 0.5f)
                     {
@@ -642,11 +736,37 @@ namespace Fishbowl
                     {
                         LightHull(rendererBuffer[i], j, material, gate);
                     }
+                    else if (gate != null)
+                    {
+                        // ShineFix has made its materials again from those lit here:
+                        // pane and hull came back with the glow texture the hull was
+                        // given, and the hull has to follow the pane as before.
+                        Material hull = HullOf(rendererBuffer[i], j);
+                        if (hull != null && hull.GetTexture(Emissive) != null)
+                        {
+                            gate.hulls.Add(hull);
+                            gate.applied = -1f;
+                        }
+                    }
                 }
             }
             rendererBuffer.Clear();
             materialBuffer.Clear();
             return found;
+        }
+
+        // Gives a material of the mesh with the lamp the glow texture painted for it.
+        private void Dress(Material material)
+        {
+            if (!material.HasProperty(UseEmissive))
+            {
+                return;
+            }
+            if (material.GetTexture(Emissive) != partLight.Glow)
+            {
+                material.SetTexture(Emissive, partLight.Glow);
+            }
+            material.SetFloat(UseEmissive, 1f);
         }
 
         // A pane that glows plain white over a hull that does not is one lit here: far
@@ -728,14 +848,19 @@ namespace Fishbowl
         {
             for (int i = 0; i < gates.Count; i++)
             {
-                string name = gates[i].rule.renderer;
-                if (renderer == name || (renderer.Length == GlassPane.Length + name.Length
-                    && renderer.StartsWith(GlassPane, StringComparison.Ordinal) && renderer.EndsWith(name, StringComparison.Ordinal)))
+                if (Named(renderer, gates[i].rule.renderer))
                 {
                     return gates[i];
                 }
             }
             return null;
+        }
+
+        // Whether a renderer is the one of that name, or the pane ShineFix made of it.
+        private static bool Named(string renderer, string name)
+        {
+            return renderer == name || (renderer.Length == GlassPane.Length + name.Length
+                && renderer.StartsWith(GlassPane, StringComparison.Ordinal) && renderer.EndsWith(name, StringComparison.Ordinal));
         }
 
         // Copies the lights of the living interior when the part has one, else of
@@ -1081,10 +1206,7 @@ namespace Fishbowl
                 light.shadowBias = settings.shadowBias;
                 light.shadowNormalBias = 0f;
                 light.shadowNearPlane = settings.shadowNearPlane;
-                if (settings.shadowResolution > 0)
-                {
-                    light.shadowCustomResolution = settings.shadowResolution;
-                }
+                Detail(light);
             }
             else
             {

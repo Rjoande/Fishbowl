@@ -14,6 +14,26 @@ namespace Fishbowl
         private const float ScanInterval = 0.5f;
         private const float ReportInterval = 10f;
 
+        // What is left when asked to save: see Saving.
+        private const int SavedShadows = 8;
+        private const int SavedLamps = 8;
+
+        private static int saving;
+
+        /// <summary>
+        /// How much of the cost of the cabin lamps to give up, 0 to 4, for a mod that
+        /// watches the frame rate: 0 nothing; 1 coarse shadows; 2 shadows only for
+        /// the eight lamps nearest the camera; 3 no shadows for the lamps given to
+        /// the parts themselves, and eight lamps lit at most; 4 no lamps, the windows
+        /// glow as they do from afar. Back to 0 when the flight scene ends; the
+        /// saving key of FISHBOWL_CABIN_LIGHTS sets the least it can be.
+        /// </summary>
+        public static int Saving
+        {
+            get => saving;
+            set => saving = Mathf.Clamp(value, 0, 4);
+        }
+
         private readonly Dictionary<Part, Cabin> cabins = new Dictionary<Part, Cabin>();
         private readonly HashSet<Part> seen = new HashSet<Part>();
         private readonly List<Cabin> order = new List<Cabin>();
@@ -58,10 +78,14 @@ namespace Fishbowl
             bool exterior = camera != null && !MapView.MapIsEnabled && ExteriorView();
             Vector3 eye = camera == null ? Vector3.zero : camera.transform.position;
 
+            int level = Mathf.Max(saving, settings.saving);
+            int lamps = level < 3 ? settings.maxLamps : settings.maxLamps > 0 ? Mathf.Min(settings.maxLamps, SavedLamps) : SavedLamps;
+            int shadows = level >= 2 ? SavedShadows : int.MaxValue;
             int lit = 0;
-            if (settings.maxLamps > 0)
+            if (lamps > 0 || level >= 2)
             {
-                // Nearest cabins first, so the lamps left out are the far ones.
+                // Nearest cabins first, so the lamps and the shadows left out are
+                // the far ones.
                 order.Clear();
                 foreach (Cabin cabin in cabins.Values)
                 {
@@ -69,11 +93,14 @@ namespace Fishbowl
                     order.Add(cabin);
                 }
                 order.Sort((a, b) => a.Distance.CompareTo(b.Distance));
-                int budget = settings.maxLamps;
+                int budget = lamps > 0 ? lamps : int.MaxValue;
                 foreach (Cabin cabin in order)
                 {
-                    int count = cabin.Update(exterior, budget);
-                    budget -= count;
+                    int count = cabin.Update(exterior, budget, level, ref shadows);
+                    if (budget != int.MaxValue)
+                    {
+                        budget -= count;
+                    }
                     lit += count;
                 }
             }
@@ -82,7 +109,7 @@ namespace Fishbowl
                 foreach (Cabin cabin in cabins.Values)
                 {
                     cabin.Measure(eye);
-                    lit += cabin.Update(exterior, int.MaxValue);
+                    lit += cabin.Update(exterior, int.MaxValue, level, ref shadows);
                 }
             }
 
@@ -166,6 +193,7 @@ namespace Fishbowl
 
         private void OnDestroy()
         {
+            saving = 0;
             foreach (Cabin cabin in cabins.Values)
             {
                 cabin.Dispose();

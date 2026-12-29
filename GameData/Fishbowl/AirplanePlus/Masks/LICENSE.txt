@@ -1,0 +1,13 @@
+The mask in this folder is not covered by the MIT license of Fishbowl.
+
+ViewersLamp.png is derived from the cabin-light texture of the MK1 Viewer's
+Cockpit II (Parts/Command/oh6cockpit/oh6emissive.dds) of AirplanePlus,
+(c) blackheart612, whose assets are licensed under the Creative Commons
+Attribution-NonCommercial-ShareAlike 4.0 International license
+(CC BY-NC-SA 4.0).
+
+Change made: the lit areas of that texture were cut out as flat shapes, the
+windows in the red channel and the lens of the lamp in the green one.
+
+The mask is distributed under the same license, CC BY-NC-SA 4.0:
+https://creativecommons.org/licenses/by-nc-sa/4.0/

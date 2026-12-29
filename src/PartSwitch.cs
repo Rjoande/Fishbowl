@@ -125,6 +125,21 @@ namespace Fishbowl
             }
         }
 
+        /// <summary>
+        /// Sets the glow of the part outright, whatever its lights are doing: the
+        /// stock module draws its own colour again only while the lights fade.
+        /// </summary>
+        internal void Paint(Color color)
+        {
+            for (int i = 0; i < changers.Count; i++)
+            {
+                if (!changers[i].alphaOnly)
+                {
+                    changers[i].SetState(color);
+                }
+            }
+        }
+
         internal bool CanGlow => changers.Count > 0;
 
         private static FloatCurve Ramp(float top)

@@ -40,6 +40,8 @@ What it does
   still loses it.
 - MK1/0 Caged Inline Cockpit (AirplanePlus): a corrected model, whose hull no
   longer runs closed under the canopy.
+- MK1 Viewer's Cockpit II (AirplanePlus): the lamp in the nose casts real
+  light and has a switch of its own, apart from the cabin lights.
 
 Requirements
 ------------
@@ -71,12 +73,15 @@ Configuration
 The settings are plain config nodes, read at load:
 
 - FISHBOWL_CABIN_LIGHTS in Lights.cfg: lamps on or off, overall intensity,
-  shadows, how many lamps are lit at once, strength of the glow from afar.
+  shadows, how many lamps are lit at once, strength of the glow from afar, how
+  much of the lamps to give up for speed (saving).
 - FISHBOWL_CABIN_LAMP and FISHBOWL_CABIN_CLASS in Interiors.cfg: colour,
   intensity, range and glow for each interior, or for a part, and one colour
   for each class of cabin.
 - FISHBOWL_PART_LAMP in Lights.cfg: lamps of a part itself, for a space its
   interior does not reach, such as the plant racks of a greenhouse.
+- FISHBOWL_PART_LIGHT in LightControls.cfg: a light of the part's own model on
+  a switch of its own, with its intensity, reach and colour.
 
 Change them with a ModuleManager patch of your own rather than by editing the
 files, so that an update does not undo it.
@@ -95,9 +100,11 @@ License
 MIT. See LICENSE.txt.
 
 GameData/Fishbowl/AirplanePlus/zerocockpit/model.mu is adapted from
-AirplanePlus by blackheart612, licensed under CC BY-NC-SA 4.0
-(https://creativecommons.org/licenses/by-nc-sa/4.0/); the MIT license does not
-cover it: see the LICENSE.txt next to the model.
+AirplanePlus by blackheart612, and
+GameData/Fishbowl/AirplanePlus/Masks/ViewersLamp.png is derived from one of
+its textures; both are licensed under CC BY-NC-SA 4.0
+(https://creativecommons.org/licenses/by-nc-sa/4.0/), and the MIT license does
+not cover them: see the LICENSE.txt in each folder.
 
 Credits
 -------

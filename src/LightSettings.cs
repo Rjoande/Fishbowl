@@ -79,6 +79,10 @@ namespace Fishbowl
         // others stay lit without. 0 is no limit.
         internal int shadowLamps = 12;
 
+        // How much of the cost of the lamps to give up, 0 to 4, at the least: see
+        // CabinLights.Saving, which may ask for more.
+        internal int saving;
+
         /// <summary>
         /// A pane whose glow is held back, from FISHBOWL_WINDOW_GLOW: one that moves
         /// with an animation glows only while it stands in front of the cabin, one
@@ -121,6 +125,35 @@ namespace Fishbowl
         internal int PartShadowLamps(string part)
         {
             return partShadowLamps.TryGetValue(part, out int found) ? found : 0;
+        }
+
+        /// <summary>
+        /// A light of the part's own model with a switch of its own, from
+        /// FISHBOWL_PART_LIGHT: a lamp whose lens shares a mesh and a glow texture
+        /// with the cabin windows.
+        /// </summary>
+        internal sealed class ModelLightRule
+        {
+            internal string light;
+            // moduleID of the ModuleColorChanger that switches it.
+            internal string toggle;
+            internal float intensity = 1f;
+            // 0 keeps the reach the model gives it.
+            internal float range;
+            internal Color color = Color.white;
+            // The mesh with the lens, and what of its glow texture is windows (red)
+            // and what is lens (green).
+            internal string renderer;
+            internal string mask;
+            // How bright the lens glows, against the colour of the light.
+            internal float lens = 1f;
+        }
+
+        private readonly Dictionary<string, ModelLightRule> modelLights = new Dictionary<string, ModelLightRule>();
+
+        internal ModelLightRule ModelLight(string part)
+        {
+            return modelLights.TryGetValue(part, out ModelLightRule found) ? found : null;
         }
 
         private static readonly List<GlowGate> NoGates = new List<GlowGate>();
@@ -176,6 +209,7 @@ namespace Fishbowl
                 Read(node, "mergeAbove", ref s.mergeAbove);
                 Read(node, "mergeDistance", ref s.mergeDistance);
                 Read(node, "shadowLamps", ref s.shadowLamps);
+                Read(node, "saving", ref s.saving);
                 Read(node, "log", ref s.log);
                 if (node.HasValue("fallbackColor"))
                 {
@@ -285,6 +319,33 @@ namespace Fishbowl
                 }
             }
 
+            foreach (ConfigNode node in GameDatabase.Instance.GetConfigNodes("FISHBOWL_PART_LIGHT"))
+            {
+                string part = node.GetValue("part");
+                ModelLightRule rule = new ModelLightRule
+                {
+                    light = node.GetValue("light"),
+                    toggle = node.GetValue("switch"),
+                    renderer = node.GetValue("renderer"),
+                    mask = node.GetValue("mask"),
+                };
+                if (string.IsNullOrEmpty(part) || string.IsNullOrEmpty(rule.light) || string.IsNullOrEmpty(rule.toggle))
+                {
+                    continue;
+                }
+                Read(node, "intensity", ref rule.intensity);
+                Read(node, "range", ref rule.range);
+                Read(node, "lens", ref rule.lens);
+                if (node.HasValue("color"))
+                {
+                    rule.color = ConfigNode.ParseColor(node.GetValue("color"));
+                }
+                rule.intensity = Mathf.Max(0f, rule.intensity);
+                rule.range = Mathf.Max(0f, rule.range);
+                rule.lens = Mathf.Max(0f, rule.lens);
+                s.modelLights[part.Replace('_', '.')] = rule;
+            }
+
             foreach (ConfigNode node in GameDatabase.Instance.GetConfigNodes("FISHBOWL_WINDOW_GLOW"))
             {
                 string part = node.GetValue("part");
@@ -312,6 +373,7 @@ namespace Fishbowl
             // Above the saturation that still counts as white, or the ramp has no length.
             s.coloredSaturation = Mathf.Clamp(s.coloredSaturation, 0.3f, 1f);
             s.shadowNearPlane = Mathf.Max(0.1f, s.shadowNearPlane);
+            s.saving = Mathf.Clamp(s.saving, 0, 4);
             return s;
         }
 

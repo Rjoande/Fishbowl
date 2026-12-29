@@ -15,8 +15,11 @@
 - See-through windows for parts ShineFix does not cover: OPT J cockpits and cabins; OPT Mk2, Mk2 Legacy, Stail, K Avatar Custom and K TAV Shuttle cockpits; the cabins of Grounded.
 - AirplanePlus cockpits keep their glass when painted with Reforged Materials Redux, colour only.
 - AirplanePlus MK1/0 Caged Inline Cockpit: the hull no longer runs closed under the canopy.
+- AirplanePlus MK1 Viewer's Cockpit II: the lamp in the nose casts real light and has a switch of its own, apart from the cabin lights.
 
 ### For modders
 - Cabin light settings in `FISHBOWL_CABIN_LIGHTS`; light per interior or part in `FISHBOWL_CABIN_LAMP`, colour per class in `FISHBOWL_CABIN_CLASS`.
 - `FISHBOWL_PART_LAMP` gives a part lamps of its own, for a space its interior does not reach; its windows then glow in their colour. They cast shadows apart from the lamps of the interior, all of them unless the node sets `shadowLamps`.
 - `FISHBOWL_WINDOW_GLOW` holds back the glow of a pane that moves with an animation, or that glows by the part's own lights animation.
+- `FISHBOWL_PART_LIGHT` puts a light of the part's own model on a switch of its own; with a mask, windows and lens of one mesh glow each in its colour.
+- `saving` in `FISHBOWL_CABIN_LIGHTS`, from 0 to 4, trades shadows first, then lamps, for speed; a mod that watches the frame rate can ask for more through the public static `Fishbowl.CabinLights.Saving`.
