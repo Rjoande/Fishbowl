@@ -79,9 +79,12 @@ namespace Fishbowl
         // others stay lit without. 0 is no limit.
         internal int shadowLamps = 12;
 
-        // How much of the cost of the lamps to give up, 0 to 4, at the least: see
+        // How much of the cost of the lamps to give up, 0 to 3, at the least: see
         // CabinLights.Saving, which may ask for more.
         internal int saving;
+
+        // Shows the test panel that sets CabinLights.Saving in flight.
+        internal bool testPanel;
 
         /// <summary>
         /// A pane whose glow is held back, from FISHBOWL_WINDOW_GLOW: one that moves
@@ -108,6 +111,8 @@ namespace Fishbowl
             internal float range;
             internal float intensity;
             internal Color color;
+            // Off for lamps among plants, whose leaves would shade one another.
+            internal bool shadows = true;
         }
 
         private static readonly List<PartLamp> NoPartLamps = new List<PartLamp>();
@@ -119,7 +124,8 @@ namespace Fishbowl
         }
 
         // Most lamps of the part itself that cast shadows, the nearest to the camera:
-        // shadowLamps of its FISHBOWL_PART_LAMP. 0, the default, is all of them.
+        // shadowLamps of its FISHBOWL_PART_LAMP. 0, the default, is all of them; those
+        // of a node with shadows = false never do, and are not counted.
         private readonly Dictionary<string, int> partShadowLamps = new Dictionary<string, int>();
 
         internal int PartShadowLamps(string part)
@@ -128,18 +134,44 @@ namespace Fishbowl
         }
 
         /// <summary>
-        /// A light of the part's own model with a switch of its own, from
-        /// FISHBOWL_PART_LIGHT: a lamp whose lens shares a mesh and a glow texture
+        /// A mesh of the part that glows while its lights are on, from glowMesh and
+        /// glowColor of its FISHBOWL_PART_LAMP: the fittings those lamps stand for.
+        /// </summary>
+        internal sealed class GlowMesh
+        {
+            internal string renderer;
+            internal Color color;
+        }
+
+        private readonly Dictionary<string, GlowMesh> glowMeshes = new Dictionary<string, GlowMesh>();
+
+        internal GlowMesh PartGlowMesh(string part)
+        {
+            return glowMeshes.TryGetValue(part, out GlowMesh found) ? found : null;
+        }
+
+        // Meshes of an interior not to draw from inside it, from FISHBOWL_INTERIOR_HIDE.
+        private readonly Dictionary<string, HashSet<string>> hiddenMeshes = new Dictionary<string, HashSet<string>>();
+
+        internal HashSet<string> HiddenMeshes(string interior)
+        {
+            return interior != null && hiddenMeshes.TryGetValue(interior, out HashSet<string> found) ? found : null;
+        }
+
+        /// <summary>
+        /// A light of the part's own model, from FISHBOWL_PART_LIGHT: a lamp whose lens shares a mesh and a glow texture
         /// with the cabin windows.
         /// </summary>
         internal sealed class ModelLightRule
         {
             internal string light;
-            // moduleID of the ModuleColorChanger that switches it.
+            // moduleID of the ModuleColorChanger that switches it; without, the cabin
+            // lights of the part do.
             internal string toggle;
             internal float intensity = 1f;
             // 0 keeps the reach the model gives it.
             internal float range;
+            // For a part without a ModuleFishbowlLamp, which has the colour otherwise.
             internal Color color = Color.white;
             // The mesh with the lens, and what of its glow texture is windows (red)
             // and what is lens (green).
@@ -210,6 +242,7 @@ namespace Fishbowl
                 Read(node, "mergeDistance", ref s.mergeDistance);
                 Read(node, "shadowLamps", ref s.shadowLamps);
                 Read(node, "saving", ref s.saving);
+                Read(node, "testPanel", ref s.testPanel);
                 Read(node, "log", ref s.log);
                 if (node.HasValue("fallbackColor"))
                 {
@@ -293,8 +326,10 @@ namespace Fishbowl
                 }
                 float range = 1f;
                 float intensity = 1f;
+                bool shadows = true;
                 Read(node, "range", ref range);
                 Read(node, "intensity", ref intensity);
+                Read(node, "shadows", ref shadows);
                 Color color = node.HasValue("color") ? ConfigNode.ParseColor(node.GetValue("color")) : s.fallbackColor;
                 part = part.Replace('_', '.');
                 if (node.HasValue("shadowLamps"))
@@ -302,6 +337,14 @@ namespace Fishbowl
                     int shadowLamps = 0;
                     Read(node, "shadowLamps", ref shadowLamps);
                     s.partShadowLamps[part] = Mathf.Max(0, shadowLamps);
+                }
+                if (node.HasValue("glowMesh"))
+                {
+                    s.glowMeshes[part] = new GlowMesh
+                    {
+                        renderer = node.GetValue("glowMesh"),
+                        color = node.HasValue("glowColor") ? ConfigNode.ParseColor(node.GetValue("glowColor")) : color,
+                    };
                 }
                 if (!s.partLamps.TryGetValue(part, out List<PartLamp> list))
                 {
@@ -315,8 +358,23 @@ namespace Fishbowl
                         range = Mathf.Max(0.01f, range),
                         intensity = Mathf.Max(0f, intensity),
                         color = color,
+                        shadows = shadows,
                     });
                 }
+            }
+
+            foreach (ConfigNode node in GameDatabase.Instance.GetConfigNodes("FISHBOWL_INTERIOR_HIDE"))
+            {
+                string interior = node.GetValue("interior");
+                if (string.IsNullOrEmpty(interior))
+                {
+                    continue;
+                }
+                if (!s.hiddenMeshes.TryGetValue(interior, out HashSet<string> meshes))
+                {
+                    s.hiddenMeshes.Add(interior, meshes = new HashSet<string>());
+                }
+                meshes.UnionWith(node.GetValues("renderer"));
             }
 
             foreach (ConfigNode node in GameDatabase.Instance.GetConfigNodes("FISHBOWL_PART_LIGHT"))
@@ -329,7 +387,7 @@ namespace Fishbowl
                     renderer = node.GetValue("renderer"),
                     mask = node.GetValue("mask"),
                 };
-                if (string.IsNullOrEmpty(part) || string.IsNullOrEmpty(rule.light) || string.IsNullOrEmpty(rule.toggle))
+                if (string.IsNullOrEmpty(part) || string.IsNullOrEmpty(rule.light))
                 {
                     continue;
                 }
@@ -373,7 +431,7 @@ namespace Fishbowl
             // Above the saturation that still counts as white, or the ramp has no length.
             s.coloredSaturation = Mathf.Clamp(s.coloredSaturation, 0.3f, 1f);
             s.shadowNearPlane = Mathf.Max(0.1f, s.shadowNearPlane);
-            s.saving = Mathf.Clamp(s.saving, 0, 4);
+            s.saving = Mathf.Clamp(s.saving, 0, CabinLights.MaxSaving);
             return s;
         }
 

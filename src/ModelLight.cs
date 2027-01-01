@@ -5,12 +5,11 @@ using UnityEngine;
 namespace Fishbowl
 {
     /// <summary>
-    /// A light of the part's own model with a switch of its own, from
-    /// FISHBOWL_PART_LIGHT: the lamp in the nose of AirplanePlus's MK1 Viewer's
-    /// Cockpit II, whose lens is one mesh and one glow texture with the windows.
-    /// The light follows its switch, and the glow of that mesh is painted here: the
-    /// windows in the colour of the cabin lamps, the lens in its own, each as bright
-    /// as its own switch says.
+    /// A light of the part's own model, from FISHBOWL_PART_LIGHT: the lamp in the nose
+    /// of AirplanePlus's MK1 Viewer's Cockpit II, whose lens is one mesh and one glow
+    /// texture with the windows. The light follows the cabin lights, or a switch of its
+    /// own, and the glow of that mesh is painted here: the windows in the colour of
+    /// the cabin lamps, the lens in its own, each as bright as its switch says.
     /// </summary>
     internal sealed class ModelLight
     {
@@ -33,23 +32,30 @@ namespace Fishbowl
         private static readonly Dictionary<string, Shapes> masks = new Dictionary<string, Shapes>();
 
         private readonly LightSettings.ModelLightRule rule;
+        // None where the lamp goes with the cabin lights.
         private readonly ModuleColorChanger toggle;
         private readonly List<Light> lights;
         private readonly Shapes shapes;
-        private readonly Color lensColor;
+        // Where the part lets the player pick the colour; none, the rule has it.
+        private readonly ModuleFishbowlLamp picker;
+        private Color color;
         private readonly Color32[] texels;
         private Color32 paintedWindows;
         private Color32 paintedLens;
         private bool painted;
         private bool dark = true;
 
-        /// <summary>The light a part is given, if any and if its switch is there.</summary>
+        /// <summary>The light a part is given, if any and if the switch it names is there.</summary>
         internal static ModelLight For(Part part, LightSettings settings)
         {
             LightSettings.ModelLightRule rule = settings.ModelLight(part.partInfo.name);
             if (rule == null)
             {
                 return null;
+            }
+            if (string.IsNullOrEmpty(rule.toggle))
+            {
+                return new ModelLight(part, rule, null, settings.log);
             }
             foreach (PartModule module in part.Modules)
             {
@@ -68,7 +74,6 @@ namespace Fishbowl
             lights = part.FindModelComponents<Light>(rule.light);
             for (int i = 0; i < lights.Count; i++)
             {
-                lights[i].color = rule.color;
                 if (rule.range > 0f)
                 {
                     lights[i].range = rule.range;
@@ -76,7 +81,8 @@ namespace Fishbowl
                 lights[i].intensity = 0f;
                 lights[i].enabled = false;
             }
-            lensColor = rule.color * rule.lens;
+            picker = part.Modules.GetModule<ModuleFishbowlLamp>();
+            Tint(picker == null ? rule.color : picker.Color);
             shapes = string.IsNullOrEmpty(rule.mask) || string.IsNullOrEmpty(rule.renderer) ? null : Mask(rule.mask);
             if (shapes != null)
             {
@@ -96,8 +102,8 @@ namespace Fishbowl
             }
             if (log)
             {
-                Debug.Log("[Fishbowl] Cabin lights: " + part.partInfo.name + ", " + lights.Count + " lights of the model on the switch "
-                    + rule.toggle + (shapes == null ? ", glow not painted" : ", glow painted over " + shapes.windows.Length + " window and "
+                Debug.Log("[Fishbowl] Cabin lights: " + part.partInfo.name + ", " + lights.Count + " lights of the model on "
+                    + (toggle == null ? "the cabin lights" : "the switch " + rule.toggle) + (shapes == null ? ", glow not painted" : ", glow painted over " + shapes.windows.Length + " window and "
                     + shapes.lens.Length + " lens texels"));
             }
         }
@@ -115,8 +121,12 @@ namespace Fishbowl
         /// </summary>
         internal void Update(Color windows, PartSwitch cabin, bool bound)
         {
-            float level = Mathf.Clamp01(toggle.GetScalar);
+            float level = toggle == null ? cabin.Level() : Mathf.Clamp01(toggle.GetScalar);
             bool on = level > 0f;
+            if (picker != null && picker.Color != color)
+            {
+                Tint(picker.Color);
+            }
             for (int i = 0; i < lights.Count; i++)
             {
                 Light light = lights[i];
@@ -124,17 +134,15 @@ namespace Fishbowl
                 {
                     continue;
                 }
-                if (on)
-                {
-                    light.intensity = rule.intensity * level;
-                }
+                // Down to nothing too: a beam drawn by Waterfall goes by the intensity.
+                light.intensity = rule.intensity * level;
                 if (light.enabled != on)
                 {
                     light.enabled = on;
                 }
             }
 
-            Color lens = lensColor * level;
+            Color lens = color * (rule.lens * level);
             if (windows.maxColorComponent <= 0f && !on)
             {
                 if (!dark)
@@ -158,6 +166,18 @@ namespace Fishbowl
             float top = Mathf.Max(1f, Mathf.Max(windows.maxColorComponent, lens.maxColorComponent));
             Paint(windows / top, lens / top);
             cabin.Paint(new Color(top, top, top, 1f));
+        }
+
+        private void Tint(Color wanted)
+        {
+            color = wanted;
+            for (int i = 0; i < lights.Count; i++)
+            {
+                if (lights[i] != null)
+                {
+                    lights[i].color = wanted;
+                }
+            }
         }
 
         internal void Dispose()

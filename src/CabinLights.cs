@@ -16,22 +16,22 @@ namespace Fishbowl
 
         // What is left when asked to save: see Saving.
         private const int SavedShadows = 8;
-        private const int SavedLamps = 8;
+
+        internal const int MaxSaving = 3;
 
         private static int saving;
 
         /// <summary>
-        /// How much of the cost of the cabin lamps to give up, 0 to 4, for a mod that
+        /// How much of the cost of the cabin lamps to give up, 0 to 3, for a mod that
         /// watches the frame rate: 0 nothing; 1 coarse shadows; 2 shadows only for
-        /// the eight lamps nearest the camera; 3 no shadows for the lamps given to
-        /// the parts themselves, and eight lamps lit at most; 4 no lamps, the windows
-        /// glow as they do from afar. Back to 0 when the flight scene ends; the
-        /// saving key of FISHBOWL_CABIN_LIGHTS sets the least it can be.
+        /// the eight lamps nearest the camera; 3 no lamps, the windows glow as they
+        /// do from afar. Back to 0 when the flight scene ends; the saving key of
+        /// FISHBOWL_CABIN_LIGHTS sets the least it can be.
         /// </summary>
         public static int Saving
         {
             get => saving;
-            set => saving = Mathf.Clamp(value, 0, 4);
+            set => saving = Mathf.Clamp(value, 0, MaxSaving);
         }
 
         private readonly Dictionary<Part, Cabin> cabins = new Dictionary<Part, Cabin>();
@@ -59,6 +59,10 @@ namespace Fishbowl
                 UnityEngine.Debug.LogWarning("[Fishbowl] Shadows are off in the graphics settings: cabin lamps will light nearby parts through the hull.");
             }
             nextReport = Time.unscaledTime + ReportInterval;
+            if (settings.testPanel)
+            {
+                gameObject.AddComponent<TestPanel>().least = settings.saving;
+            }
         }
 
         private void LateUpdate()
@@ -79,7 +83,7 @@ namespace Fishbowl
             Vector3 eye = camera == null ? Vector3.zero : camera.transform.position;
 
             int level = Mathf.Max(saving, settings.saving);
-            int lamps = level < 3 ? settings.maxLamps : settings.maxLamps > 0 ? Mathf.Min(settings.maxLamps, SavedLamps) : SavedLamps;
+            int lamps = settings.maxLamps;
             int shadows = level >= 2 ? SavedShadows : int.MaxValue;
             int lit = 0;
             if (lamps > 0 || level >= 2)

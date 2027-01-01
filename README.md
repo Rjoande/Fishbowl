@@ -8,7 +8,7 @@ cabin lights, on top of
 [ShineFix](https://github.com/rockmeowstar/KSP_ShineFix), which draws the
 reflective glass and the visible interiors. Fishbowl does not draw any
 glass of its own: it changes how ShineFix's glass looks and how the cabin
-behind it is lit. Without ShineFix it does nothing.
+behind it is lit. Without ShineFix it does next to nothing.
 
 ## What it does
 
@@ -32,21 +32,36 @@ behind it is lit. Without ShineFix it does nothing.
   the last one used wins.
 - **More windows.** ShineFix profiles for parts it does not cover: OPT J
   cockpits and cabins; the OPT Mk2, Mk2 Legacy, Stail, K Avatar Custom and
-  K TAV Shuttle cockpits; the cabins of Grounded. A light control for
-  crewed parts that have none.
+  K TAV Shuttle cockpits; the cabins of Grounded; in Stockalike Station
+  Parts Expansion Redux, the Delphi laboratory and the corridor windows of
+  the 2.5 m and 3.75 m Hydroponics Modules, and the Wharf core, whose
+  windows had a wall behind them. A light control for crewed parts that
+  have none.
 - **Paint.** AirplanePlus cockpits keep their glass when painted with
   Reforged Materials Redux, colour only: a finish, or the *Even paint
   shine* option, still loses it.
 - **MK1/0 Caged Inline Cockpit** (AirplanePlus): a corrected model, whose
   hull no longer runs closed under the canopy.
 - **MK1 Viewer's Cockpit II** (AirplanePlus): the lamp in the nose casts
-  real light and has a switch of its own, apart from the cabin lights.
+  real light with the cabin lights, white unless you pick another colour
+  in the part's menu. With
+  [Waterfall](https://github.com/KSPModStewards/Waterfall)
+  installed it also has a visible beam and a small flare.
+- **Lamps of Grounded**: longer reach, new lenses, a colour for each
+  variant, the stock colour picker and blink; painted red or orange, the
+  illuminators are dimmer and have no beam. The rotating one shines two
+  turning lights. With Waterfall the first two have a visible beam, and all
+  three a flare.
+- **Flares.** With ReStock and Waterfall, the stock navigation light and
+  domelight have a flare that shows from afar, in the colour of the light;
+  with Waterfall alone, so do some lights of AirplanePlus, Tantares,
+  Bluedog Design Bureau and Planetside Exploration Technologies.
 
 ## Requirements
 
 - Kerbal Space Program 1.12.x
 - [ModuleManager](https://github.com/sarbian/ModuleManager)
-- [ShineFix](https://github.com/rockmeowstar/KSP_ShineFix) 2.0.26, with
+- [ShineFix](https://github.com/rockmeowstar/KSP_ShineFix) 2.0.31, with
   its own requirements (Deferred, Shabby, Harmony)
 
 Fishbowl relies on how ShineFix builds its glass. It is developed and
@@ -75,9 +90,12 @@ The settings are plain config nodes, read at load:
   colour, intensity, range and glow for each interior, or for a part, and
   one colour for each class of cabin.
 - `FISHBOWL_PART_LAMP` in `Lights.cfg`: lamps of a part itself, for a space
-  its interior does not reach, such as the plant racks of a greenhouse.
+  its interior does not reach, such as the plant racks of a greenhouse,
+  with or without shadows, and a mesh that glows with them.
 - `FISHBOWL_PART_LIGHT` in `LightControls.cfg`: a light of the part's own
-  model on a switch of its own, with its intensity, reach and colour.
+  model that follows the cabin lights, or a switch of its own, with its
+  intensity and reach. Its colour is that of the part's
+  `ModuleFishbowlLamp`.
 
 Change them with a ModuleManager patch of your own rather than by editing
 the files, so that an update does not undo it.

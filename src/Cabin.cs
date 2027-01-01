@@ -40,6 +40,8 @@ namespace Fishbowl
             internal float gain = 1f;
             internal Light proxy;
             internal bool shadowed;
+            // Never casts shadows, by its FISHBOWL_PART_LAMP.
+            internal bool shadowless;
             internal bool on;
             internal float intensity;
             internal Color color;
@@ -136,6 +138,9 @@ namespace Fishbowl
         private Material lightPane;
         private Material lightHull;
 
+        private readonly GlowingMesh fittings;
+        private InternalModel cleared;
+
         internal float Distance { get; private set; }
 
         internal bool Glowing => (glow.maxColorComponent > 0f || gatedGlow) && Level() > 0f;
@@ -148,6 +153,7 @@ namespace Fishbowl
             correction = InteriorCorrection(part);
             tuning = settings.Tuning(part.partInfo.name, InteriorName(part));
             partLight = ModelLight.For(part, settings);
+            fittings = GlowingMesh.For(part, settings);
             foreach (LightSettings.GlowGate rule in settings.Gates(part.partInfo.name))
             {
                 if (rule.distance)
@@ -202,6 +208,8 @@ namespace Fishbowl
 
             InternalModel current = part.internalModel;
             Follow(current);
+            HideMeshes(current);
+            fittings?.Update(Level());
 
             // How much of the cabin ShineFix shows: all of it up close, then less and
             // less, as its windows turn opaque.
@@ -217,7 +225,7 @@ namespace Fishbowl
                 }
             }
             float near = 0f;
-            if (Distance < settings.distance && saving < 4)
+            if (Distance < settings.distance && saving < CabinLights.MaxSaving)
             {
                 if (glass)
                 {
@@ -280,7 +288,7 @@ namespace Fishbowl
             SetLit(count > 0);
             if (count > 0)
             {
-                ShareShadows(saving, ref shadows);
+                ShareShadows(ref shadows);
             }
             return count;
         }
@@ -290,8 +298,39 @@ namespace Fishbowl
             link?.Release();
             link = null;
             partLight?.Dispose();
+            fittings?.Update(0f);
             SetLit(false);
             ClearLamps();
+        }
+
+        // Leaves out of a living interior the meshes that would shut a window ShineFix
+        // opens in the hull. The game switches renderers on and off as it shows the
+        // interior, so they are kept from drawing in another way.
+        private void HideMeshes(InternalModel current)
+        {
+            if (current == cleared)
+            {
+                return;
+            }
+            cleared = current;
+            HashSet<string> names = current == null ? null : settings.HiddenMeshes(current.internalName);
+            if (names == null)
+            {
+                return;
+            }
+            int hidden = 0;
+            foreach (Renderer renderer in current.GetComponentsInChildren<Renderer>(true))
+            {
+                if (names.Contains(renderer.name))
+                {
+                    renderer.forceRenderingOff = true;
+                    hidden++;
+                }
+            }
+            if (settings.log)
+            {
+                Debug.Log("[Fishbowl] Cabin lights: " + part.partInfo.name + ", " + hidden + " meshes of " + current.internalName + " not drawn");
+            }
         }
 
         // In a cabin crowded with lamps only the nearest to the camera cast shadows:
@@ -299,7 +338,7 @@ namespace Fishbowl
         // long cabin goes dark. The lamps of the part are counted apart, by its own
         // limit: they fill spaces of their own, and must not take the shadows from a
         // lamp of the interior, whose light would then pass the walls between.
-        private void ShareShadows(int saving, ref int shadows)
+        private void ShareShadows(ref int shadows)
         {
             if (!settings.shadows)
             {
@@ -312,8 +351,7 @@ namespace Fishbowl
             }
             if (fixtures > 0)
             {
-                // Asked to save more, the lamps of the part go without.
-                int own = saving >= 3 ? 0 : Mathf.Min(fixtureShadows > 0 ? fixtureShadows : int.MaxValue, shadows);
+                int own = Mathf.Min(fixtureShadows > 0 ? fixtureShadows : int.MaxValue, shadows);
                 granted = ShareShadows(true, own);
                 if (shadows != int.MaxValue)
                 {
@@ -329,7 +367,7 @@ namespace Fishbowl
             lampBuffer.Clear();
             for (int i = 0; i < lamps.Count; i++)
             {
-                if (lamps[i].proxy.enabled && lamps[i].fixture == fixture)
+                if (lamps[i].proxy.enabled && lamps[i].fixture == fixture && !lamps[i].shadowless)
                 {
                     lampBuffer.Add(lamps[i]);
                 }
@@ -972,6 +1010,12 @@ namespace Fishbowl
                 lamp.on = true;
                 lamp.intensity = given[i].intensity;
                 lamp.color = given[i].color;
+                if (!given[i].shadows)
+                {
+                    lamp.shadowless = true;
+                    lamp.shadowed = false;
+                    lamp.proxy.shadows = LightShadows.None;
+                }
             }
             fixtures = given.Count;
             fixtureShadows = settings.PartShadowLamps(part.partInfo.name);
